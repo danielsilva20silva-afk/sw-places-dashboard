@@ -227,6 +227,17 @@ function resolveContact(row, idx, header, aliases) {
   return "";
 }
 
+// Write target for phone edits: the FIRST phone-alias column in sheet-column order
+// (same aliases + precedence resolveContact reads with). Writing to the first match
+// makes it the first non-empty column, so what we write is what reads back. null when
+// the tab has no phone-alias column → phone is read-only and edits are ignored.
+function findPhoneCol(header, idx) {
+  for (const col of header) {
+    if (col && PHONE_ALIASES.has(normHeader(col))) return { name: col, index: idx[col] };
+  }
+  return null;
+}
+
 // Meta test leads: dummy rows with test@meta.com or "<test lead:" placeholders
 // (the placeholder can land in any question column, so scan the whole row).
 function isTestRow(row, idx) {
@@ -390,6 +401,9 @@ function rowToLead(row, idx, header) {
     name: resolveContact(row, idx, header, NAME_ALIASES),
     email: resolveContact(row, idx, header, EMAIL_ALIASES),
     phone: resolveContact(row, idx, header, PHONE_ALIASES).replace(/^p:/, ""),
+    // Phone: editable only when the tab has a phone-alias column to write back to
+    // (native "phone" or a custom-question variant). No column → read-only in the UI.
+    phone_editable: !!findPhoneCol(header, idx),
     // Budget: free-text plain column (editable when the tab has it). No form Q.
     budget,
     budget_editable: !!budgetCol,
@@ -570,6 +584,16 @@ export async function updateLead(ctx, id, b) {
       });
     };
 
+    // phone → the first phone-alias column (native "phone" or a custom-question
+    // variant). Raw value as typed: the read side strips a leading "p:", and we add
+    // none. No phone-alias column → ignore silently (phone_editable is false, so the
+    // UI renders it read-only and no edit should arrive).
+    let phone = current.phone;
+    if (b.phone !== undefined) {
+      const col = findPhoneCol(tab.header, tab.idx);
+      if (col && col.index != null) { await writeCol(col, b.phone); phone = s(b.phone); }
+    }
+
     let budget = current.budget;
     if (b.budget !== undefined) {
       const col = findCol(tab.header, tab.idx, BUDGET_COL);
@@ -588,7 +612,7 @@ export async function updateLead(ctx, id, b) {
       if (col && col.index != null) { await writeCol(col, b.intention); intention = s(b.intention); }
     }
 
-    return { ...current, status, manual_notes: manualNotes, classification, budget, area, intention };
+    return { ...current, status, manual_notes: manualNotes, classification, budget, area, intention, phone };
   }
 
   throw new DataError(404, "Lead não encontrado.");

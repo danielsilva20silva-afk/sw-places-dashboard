@@ -389,7 +389,9 @@ export default function LeadDrawer({ lead, onClose, onUpdate, onDelete, onReques
               </div>
               <div>
                 <p style={fieldLabel}>{t("d_phone")}{originHint("phone")}</p>
-                <input {...bind("phone", phone, setPhone)} placeholder="+351…" style={fieldInput} />
+                {isMetaLead
+                  ? renderMetaField("phone", phone, setPhone, { editable: lead.phone_editable, fromForm: false, placeholder: "+351…" })
+                  : <input {...bind("phone", phone, setPhone)} placeholder="+351…" style={fieldInput} />}
               </div>
               <div>
                 <p style={fieldLabel}>{t("d_budget")}{originHint("budget")}</p>

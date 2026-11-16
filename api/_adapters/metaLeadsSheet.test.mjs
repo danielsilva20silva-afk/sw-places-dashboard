@@ -79,4 +79,48 @@ const CLASS_LETTER = "J";
   ok("variant header with trailing space: combo still written");
 }
 
+// ── Phone write-back (persist phone edits on Meta-sheet leads) ──
+// phone is the 8th column → letter H.
+const PHONE_LETTER = "H";
+{
+  // Native "phone" column: the edit lands there, raw (no "p:" prefix), and echoes back.
+  const { ctx, writes } = mockCtx({ header: baseHeader("classification"), row: baseRow("A") });
+  const res = await updateLead(ctx, "l:1", { phone: "+351912345678" });
+  assert.equal(wroteTo(writes, PHONE_LETTER), "+351912345678", "phone written to the native phone column, raw");
+  assert.equal(res.phone, "+351912345678", "returned lead carries the new phone");
+  assert.equal(res.phone_editable, true, "phone_editable true when a phone column exists");
+  ok("phone write-back: native column persists + echoes back");
+}
+{
+  // Custom-question variant ("phone_number", no native "phone"): tolerant match writes it.
+  const varHeader = ["id", "created_time", "ad_name", "form_name", "campaign_name", "email", "full_name", "phone_number", "lead_status", "classification"];
+  const varRow = ["l:1", "2026-10-01T10:00:00Z", "Ad", "Form", "Camp", "a@b.com", "Jane", "", "CREATED", "A"];
+  const { ctx, writes } = mockCtx({ header: varHeader, row: varRow });
+  const res = await updateLead(ctx, "l:1", { phone: "+351900111222" });
+  assert.equal(wroteTo(writes, PHONE_LETTER), "+351900111222", "phone written to the custom-question 'phone_number' column");
+  assert.equal(res.phone, "+351900111222");
+  ok("phone write-back: custom-question 'phone_number' column matched + written");
+}
+{
+  // No phone-alias column at all → silent no-op (no writes), and phone_editable false.
+  const noPhoneHeader = ["id", "created_time", "ad_name", "form_name", "campaign_name", "email", "full_name", "lead_status", "classification"];
+  const noPhoneRow = ["l:1", "2026-10-01T10:00:00Z", "Ad", "Form", "Camp", "a@b.com", "Jane", "CREATED", "A"];
+  const { ctx, writes } = mockCtx({ header: noPhoneHeader, row: noPhoneRow });
+  const res = await updateLead(ctx, "l:1", { phone: "+351999999999" });
+  assert.equal(writes.length, 0, "no phone-alias column → phone edit is a silent no-op");
+  assert.equal(res.phone_editable, false, "phone_editable false when the tab has no phone column");
+  ok("phone write-back: no phone column → ignored silently");
+}
+{
+  // Precedence: with two phone-alias columns, the FIRST in column order wins (so what
+  // we write becomes the first non-empty column resolveContact reads back).
+  const dualHeader = [...baseHeader("classification"), "mobile"]; // phone → H, mobile → K
+  const dualRow = [...baseRow(""), ""];
+  const { ctx, writes } = mockCtx({ header: dualHeader, row: dualRow });
+  await updateLead(ctx, "l:1", { phone: "+351800800800" });
+  assert.equal(wroteTo(writes, PHONE_LETTER), "+351800800800", "writes to the first phone-alias column (native phone)");
+  assert.equal(wroteTo(writes, "K"), undefined, "the later 'mobile' column is left untouched");
+  ok("phone write-back: first phone-alias column in order wins");
+}
+
 console.log(`\nALL ${n} TESTS PASSED ✓`);
