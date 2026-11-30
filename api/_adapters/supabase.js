@@ -81,6 +81,7 @@ function rowToLead(row) {
     id: s(row.id),
     // name is display-only, derived from the email local-part (no name column).
     name: email.includes("@") ? email.split("@")[0] : email,
+    name_editable: false, // subscribers has no name column → the UI renders it read-only
     email,
     phone: "", // no column
     budget: s(row.budget_range),

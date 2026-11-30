@@ -150,6 +150,7 @@ const DEFAULTS = {
   d_intention: "Intenção",
   d_area: "Zona",
   d_no_column: "sem coluna neste separador do Sheet",  // campo desativado (o tab não tem a coluna)
+  d_name_derived: "derivado do email do lead (sem campo de nome)",  // nome só-leitura (sem coluna onde guardar)
   d_budget_ph: "ex. 1.5M pref 1.3",
   d_intention_ph: "ex. investir",
   d_area_ph: "ex. Quinta do Lago",

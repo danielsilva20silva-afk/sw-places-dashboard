@@ -123,4 +123,37 @@ const PHONE_LETTER = "H";
   ok("phone write-back: first phone-alias column in order wins");
 }
 
+// ── Name write-back (persist name edits on Meta-sheet leads) ──
+// full_name is the 7th column → letter G.
+const NAME_LETTER = "G";
+{
+  // Native "full_name" column: the edit lands there and echoes back.
+  const { ctx, writes } = mockCtx({ header: baseHeader("classification"), row: baseRow("A") });
+  const res = await updateLead(ctx, "l:1", { name: "Joana Silva" });
+  assert.equal(wroteTo(writes, NAME_LETTER), "Joana Silva", "name written to the full_name column");
+  assert.equal(res.name, "Joana Silva", "returned lead carries the new name");
+  assert.equal(res.name_editable, true, "name_editable true when a name column exists");
+  ok("name write-back: native full_name column persists + echoes back");
+}
+{
+  // No name-alias column at all → silent no-op, and name_editable false.
+  const noNameHeader = ["id", "created_time", "ad_name", "form_name", "campaign_name", "email", "phone", "lead_status", "classification"];
+  const noNameRow = ["l:1", "2026-10-01T10:00:00Z", "Ad", "Form", "Camp", "a@b.com", "+351900000000", "CREATED", "A"];
+  const { ctx, writes } = mockCtx({ header: noNameHeader, row: noNameRow });
+  const res = await updateLead(ctx, "l:1", { name: "Nobody" });
+  assert.equal(writes.length, 0, "no name-alias column → name edit is a silent no-op");
+  assert.equal(res.name_editable, false, "name_editable false when the tab has no name column");
+  ok("name write-back: no name column → ignored silently");
+}
+{
+  // Precedence: with two name-alias columns, the FIRST in column order wins.
+  const dualHeader = [...baseHeader("classification"), "name"]; // full_name → G, name → K
+  const dualRow = [...baseRow(""), ""];
+  const { ctx, writes } = mockCtx({ header: dualHeader, row: dualRow });
+  await updateLead(ctx, "l:1", { name: "First Wins" });
+  assert.equal(wroteTo(writes, NAME_LETTER), "First Wins", "writes to the first name-alias column (full_name)");
+  assert.equal(wroteTo(writes, "K"), undefined, "the later 'name' column is left untouched");
+  ok("name write-back: first name-alias column in order wins");
+}
+
 console.log(`\nALL ${n} TESTS PASSED ✓`);

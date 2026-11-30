@@ -380,7 +380,9 @@ export default function LeadDrawer({ lead, onClose, onUpdate, onDelete, onReques
           <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
             <div>
               <p style={fieldLabel}>{t("d_name")}</p>
-              <input {...bind("name", name, setName)} placeholder={t("nl_name_ph")} style={fieldInput} />
+              {lead.name_editable === false
+                ? <div style={metaFieldStyle} title={t("d_name_derived")}>{name || "—"}</div>
+                : <input {...bind("name", name, setName)} placeholder={t("nl_name_ph")} style={fieldInput} />}
             </div>
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
               <div>

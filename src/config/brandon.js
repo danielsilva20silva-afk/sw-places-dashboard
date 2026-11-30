@@ -138,6 +138,7 @@ export default {
     d_intention: "Intent",
     d_area: "Area",
     d_no_column: "no column in this sheet tab",  // field disabled (the tab lacks the column)
+    d_name_derived: "from the lead's email (no name field)",  // read-only name (nowhere to store it)
     d_budget_ph: "e.g. 1.5M pref 1.3",
     d_intention_ph: "e.g. invest",
     d_area_ph: "e.g. Quinta do Lago",
