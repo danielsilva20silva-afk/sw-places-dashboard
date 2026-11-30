@@ -156,4 +156,37 @@ const NAME_LETTER = "G";
   ok("name write-back: first name-alias column in order wins");
 }
 
+// ── Email write-back (persist email edits on Meta-sheet leads) ──
+// email is the 6th column → letter F.
+const EMAIL_LETTER = "F";
+{
+  // Native "email" column: the edit lands there and echoes back.
+  const { ctx, writes } = mockCtx({ header: baseHeader("classification"), row: baseRow("A") });
+  const res = await updateLead(ctx, "l:1", { email: "nova@cliente.pt" });
+  assert.equal(wroteTo(writes, EMAIL_LETTER), "nova@cliente.pt", "email written to the email column");
+  assert.equal(res.email, "nova@cliente.pt", "returned lead carries the new email");
+  assert.equal(res.email_editable, true, "email_editable true when an email column exists");
+  ok("email write-back: native email column persists + echoes back");
+}
+{
+  // No email-alias column at all → silent no-op, and email_editable false.
+  const noEmailHeader = ["id", "created_time", "ad_name", "form_name", "campaign_name", "full_name", "phone", "lead_status", "classification"];
+  const noEmailRow = ["l:1", "2026-10-01T10:00:00Z", "Ad", "Form", "Camp", "Jane", "+351900000000", "CREATED", "A"];
+  const { ctx, writes } = mockCtx({ header: noEmailHeader, row: noEmailRow });
+  const res = await updateLead(ctx, "l:1", { email: "x@y.pt" });
+  assert.equal(writes.length, 0, "no email-alias column → email edit is a silent no-op");
+  assert.equal(res.email_editable, false, "email_editable false when the tab has no email column");
+  ok("email write-back: no email column → ignored silently");
+}
+{
+  // Precedence: with two email-alias columns, the FIRST in column order wins.
+  const dualHeader = [...baseHeader("classification"), "mail"]; // email → F, mail → K
+  const dualRow = [...baseRow(""), ""];
+  const { ctx, writes } = mockCtx({ header: dualHeader, row: dualRow });
+  await updateLead(ctx, "l:1", { email: "first@wins.pt" });
+  assert.equal(wroteTo(writes, EMAIL_LETTER), "first@wins.pt", "writes to the first email-alias column (email)");
+  assert.equal(wroteTo(writes, "K"), undefined, "the later 'mail' column is left untouched");
+  ok("email write-back: first email-alias column in order wins");
+}
+
 console.log(`\nALL ${n} TESTS PASSED ✓`);

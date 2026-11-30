@@ -248,6 +248,16 @@ function findNameCol(header, idx) {
   return null;
 }
 
+// Write target for email edits: the FIRST email-alias column (native "email" or a
+// custom-question variant). Same matching + precedence resolveContact reads email with.
+// null when the tab has no email column → email is read-only and edits are ignored.
+function findEmailCol(header, idx) {
+  for (const col of header) {
+    if (col && EMAIL_ALIASES.has(normHeader(col))) return { name: col, index: idx[col] };
+  }
+  return null;
+}
+
 // Meta test leads: dummy rows with test@meta.com or "<test lead:" placeholders
 // (the placeholder can land in any question column, so scan the whole row).
 function isTestRow(row, idx) {
@@ -413,6 +423,8 @@ function rowToLead(row, idx, header) {
     // (native "full_name" or a custom-question variant). No column → read-only.
     name_editable: !!findNameCol(header, idx),
     email: resolveContact(row, idx, header, EMAIL_ALIASES),
+    // Email: editable only when the tab has an email-alias column to write back to.
+    email_editable: !!findEmailCol(header, idx),
     phone: resolveContact(row, idx, header, PHONE_ALIASES).replace(/^p:/, ""),
     // Phone: editable only when the tab has a phone-alias column to write back to
     // (native "phone" or a custom-question variant). No column → read-only in the UI.
@@ -606,6 +618,14 @@ export async function updateLead(ctx, id, b) {
       if (col && col.index != null) { await writeCol(col, b.name); name = s(b.name); }
     }
 
+    // email → the first email-alias column (native "email" or a custom-question
+    // variant). No email-alias column → ignore silently (email_editable is false).
+    let email = current.email;
+    if (b.email !== undefined) {
+      const col = findEmailCol(tab.header, tab.idx);
+      if (col && col.index != null) { await writeCol(col, b.email); email = s(b.email); }
+    }
+
     // phone → the first phone-alias column (native "phone" or a custom-question
     // variant). Raw value as typed: the read side strips a leading "p:", and we add
     // none. No phone-alias column → ignore silently (phone_editable is false, so the
@@ -634,7 +654,7 @@ export async function updateLead(ctx, id, b) {
       if (col && col.index != null) { await writeCol(col, b.intention); intention = s(b.intention); }
     }
 
-    return { ...current, status, manual_notes: manualNotes, classification, budget, area, intention, phone, name };
+    return { ...current, status, manual_notes: manualNotes, classification, budget, area, intention, phone, name, email };
   }
 
   throw new DataError(404, "Lead não encontrado.");

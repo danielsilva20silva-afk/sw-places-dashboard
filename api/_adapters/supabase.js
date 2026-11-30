@@ -84,6 +84,7 @@ function rowToLead(row) {
     name_editable: false, // subscribers has no name column → the UI renders it read-only
     email,
     phone: "", // no column
+    phone_editable: false, // subscribers has no phone column → the UI renders it read-only
     budget: s(row.budget_range),
     intention: s(row.purpose),
     // Area of interest — also folded into `notes`, but exposed here as a discrete

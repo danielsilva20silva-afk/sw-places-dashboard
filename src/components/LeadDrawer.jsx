@@ -387,13 +387,17 @@ export default function LeadDrawer({ lead, onClose, onUpdate, onDelete, onReques
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
               <div>
                 <p style={fieldLabel}>{t("d_email")}{originHint("email")}</p>
-                <input {...bind("email", email, setEmail)} placeholder="email@…" style={fieldInput} />
+                {lead.email_editable === false
+                  ? <div style={metaFieldStyle} title={t("d_no_column")}>{email || "—"}</div>
+                  : <input {...bind("email", email, setEmail)} placeholder="email@…" style={fieldInput} />}
               </div>
               <div>
                 <p style={fieldLabel}>{t("d_phone")}{originHint("phone")}</p>
                 {isMetaLead
                   ? renderMetaField("phone", phone, setPhone, { editable: lead.phone_editable, fromForm: false, placeholder: "+351…" })
-                  : <input {...bind("phone", phone, setPhone)} placeholder="+351…" style={fieldInput} />}
+                  : lead.phone_editable === false
+                    ? <div style={metaFieldStyle} title={t("d_not_stored")}>{phone || "—"}</div>
+                    : <input {...bind("phone", phone, setPhone)} placeholder="+351…" style={fieldInput} />}
               </div>
               <div>
                 <p style={fieldLabel}>{t("d_budget")}{originHint("budget")}</p>
