@@ -5,7 +5,7 @@ import { t } from "../labels";
 import { eventTitle } from "../calendarUtils";
 import { relDate, buildMeetingPrefill } from "../utils";
 import { computeDedupe } from "../dedupe";
-import { computeFollowup, attemptStats, downgradeTarget, downgradeThreshold, ATTEMPT_TITLE, DOWNGRADE_TITLE, STATUS_CHANGE_TITLE, PREFILLED_NO_ANSWER_NOTE, NO_ANSWER_STATUS, isContactAnchorStatus, statusChangeActionTitle, noAnswerStatusTransition } from "../followups";
+import { computeFollowup, attemptStats, downgradeTarget, downgradeThreshold, ATTEMPT_TITLE, DOWNGRADE_TITLE, STATUS_CHANGE_TITLE, PREFILLED_NO_ANSWER_NOTE, NO_ANSWER_STATUS, isTerminalStatus, isContactAnchorStatus, statusChangeActionTitle, noAnswerStatusTransition } from "../followups";
 import { compareActions } from "../actions";
 import { appendNote } from "../notesFormat";
 import * as api from "../api";
@@ -489,9 +489,10 @@ export default function Dashboard({ onLogout }) {
 
   // ── "No answer" one-click log + auto-downgrade (brandon followup cadence) ──
   // Atomic for the user: appends the prefilled no-answer note AND logs a completed
-  // attempt-action (the structured counter source). Then, at the 4th (A) / 3rd (B)
-  // attempt since the last real contact, auto-downgrades classification with a note
-  // in history and an undoable toast. All derived — nothing new is stored.
+  // attempt-action (the structured counter source). Then, on the 4th attempt since the
+  // last real contact, sends ANY non-terminal lead (A, B or unclassified) straight to
+  // classification C, with a note in history and an undoable toast. All derived —
+  // nothing new is stored.
   const leadIdsOf = (lead) => [String(lead.id), ...((lead.mergedSecondaries || []).map((s) => String(s.lead.id)))];
   const fmt = (tpl, vars) => Object.keys(vars).reduce((s, k) => s.replaceAll(`{${k}}`, vars[k]), tpl);
   const logNoAnswer = async (leadId) => {
@@ -517,10 +518,13 @@ export default function Dashboard({ onLogout }) {
       setActions(xs => [...xs, done]);
       acts = [...acts, done];
     } catch { /* note already saved; attempt logging best-effort */ }
-    // 3. auto-downgrade at threshold (no-answer leads only).
+    // 3. auto-downgrade at threshold → straight to C, on ANY non-terminal status
+    // (attempts are counted on any non-terminal status). C leads map to target=null
+    // (terminal for the chain), so they never re-trigger; terminal statuses are
+    // excluded outright.
     const target = downgradeTarget(lead.classification);
     const threshold = downgradeThreshold(lead.classification);
-    if (lead.status === NO_ANSWER_STATUS && target && threshold) {
+    if (!isTerminalStatus(lead.status) && target && threshold) {
       const { attempts } = attemptStats({ ...lead, manual_notes: notesWithAttempt }, acts, lead.classification);
       if (attempts >= threshold) {
         const note = fmt(t("fu_downgrade_note"), { to: target, n: attempts });

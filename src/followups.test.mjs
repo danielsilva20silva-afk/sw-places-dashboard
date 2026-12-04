@@ -251,21 +251,30 @@ const attempt = (ms) => ({ done: true, title: ATTEMPT_TITLE, done_at: new Date(m
   const acts = [attempt(Date.UTC(2026, 9, 2, 10)), attempt(Date.UTC(2026, 9, 3, 10)), { done: true, title: "Reached by email", done_at: "2026-10-05T10:00:00Z" }];
   const st = attemptStats(lead, acts);
   assert.equal(st.attempts, 0, "a later non-attempt completed action resets the chain");
-  assert.equal(st.threshold, 3);
+  assert.equal(st.threshold, 4);
   ok("attempts: non-attempt completed action resets the counter");
 }
 {
-  assert.equal(downgradeTarget("A"), "B");
+  // New rule: A, B and unclassified all go straight to C on the 4th attempt. C is
+  // terminal for the chain (no target / no cap).
+  assert.equal(downgradeTarget("A"), "C");
   assert.equal(downgradeTarget("B"), "C");
-  assert.equal(downgradeTarget("C"), null);
+  assert.equal(downgradeTarget(""), "C", "unclassified → C");
+  assert.equal(downgradeTarget(null), "C", "null classification normalises to unclassified → C");
+  assert.equal(downgradeTarget("C"), null, "C is terminal for the chain");
   assert.equal(downgradeThreshold("A"), 4);
-  assert.equal(downgradeThreshold("B"), 3);
+  assert.equal(downgradeThreshold("B"), 4, "B now downgrades on the 4th, not the 3rd");
+  assert.equal(downgradeThreshold(""), 4, "unclassified threshold is 4");
+  assert.equal(downgradeThreshold(null), 4);
   assert.equal(downgradeThreshold("C"), null);
+  // attemptStats threshold: 4 for A/B/unclassified, null for C (terminal).
+  assert.equal(attemptStats({ classification: "", status: "Contacted — qualifying", manual_notes: "" }, []).threshold, 4, "unclassified lead carries the 4-cap");
+  assert.equal(attemptStats({ classification: "C", status: NO_ANSWER_STATUS, manual_notes: "" }, []).threshold, null, "C lead has no cap");
   // computeFollowup surfaces attempts + attemptThreshold.
   const fu = computeFollowup({ classification: "A", status: NO_ANSWER_STATUS, manual_notes: "[01/10/2026 09:00] x" }, [attempt(Date.UTC(2026, 9, 2)), attempt(Date.UTC(2026, 9, 3)), attempt(Date.UTC(2026, 9, 4))], opts);
   assert.equal(fu.attempts, 3);
   assert.equal(fu.attemptThreshold, 4);
-  ok("downgrade target/threshold + computeFollowup surfaces attempts");
+  ok("downgrade target/threshold → C at 4 for A/B/unclassified; C terminal");
 }
 
 // ── Deletable attempts + structured downgrade anchor ──
@@ -288,16 +297,16 @@ const dgAct = (ms, id) => ({ done: true, title: `${DOWNGRADE_TITLE} → B`, done
   const acts = [att(ms, "a1"), dgAct(ms, "m"), att(ms, "z1")];
   const st = attemptStats(lead, acts);
   assert.equal(st.attempts, 1, `colliding-ms tie-break by id → 1, got ${st.attempts}`);
-  assert.equal(st.threshold, 3);
+  assert.equal(st.threshold, 4);
   ok("downgrade anchor: colliding timestamps tie-break by id");
 }
 {
   // Attempts after a downgrade count toward the NEW chain: 0 right after, 1 next.
   const lead = { classification: "B", status: NO_ANSWER_STATUS, manual_notes: "[01/10/2026 09:00] spoke" };
   const base = [att(Date.UTC(2026, 9, 2), "a1"), att(Date.UTC(2026, 9, 3), "a2"), att(Date.UTC(2026, 9, 4), "a3"), att(Date.UTC(2026, 9, 5), "a4"), dgAct(Date.UTC(2026, 9, 5, 0, 0, 30), "d1")];
-  assert.equal(attemptStats(lead, base).attempts, 0, "right after downgrade → 0 of 3");
+  assert.equal(attemptStats(lead, base).attempts, 0, "right after downgrade → 0 of 4");
   const next = [...base, att(Date.UTC(2026, 9, 12), "a5")];
-  assert.equal(attemptStats(lead, next).attempts, 1, "next attempt → 1 of 3");
+  assert.equal(attemptStats(lead, next).attempts, 1, "next attempt → 1 of 4");
   ok("downgrade anchor: attempts after downgrade count toward the new chain");
 }
 {
@@ -408,16 +417,23 @@ const statusAct = (status, ms, id) => ({ done: true, title: statusChangeActionTi
     { attempts: 0, threshold: 4 },
     "no-answer: shown even at 0 attempts",
   );
-  // Other non-terminal status with attempts → raw count, no threshold cap.
+  // Other non-terminal status with attempts → now CARRIES the cap (the downgrade to C
+  // fires on any non-terminal status, so "n / 4" is meaningful everywhere).
   for (const st of ["Contacted — qualifying", "Contacted — answered", "Viewing booked", "New"]) {
     assert.deepEqual(
-      attemptDotsInfo({ attempts: 2, attemptThreshold: 3 }, st),
-      { attempts: 2, threshold: null },
-      `${st} with 2 attempts → { attempts: 2, threshold: null }`,
+      attemptDotsInfo({ attempts: 2, attemptThreshold: 4 }, st),
+      { attempts: 2, threshold: 4 },
+      `${st} with 2 attempts → { attempts: 2, threshold: 4 }`,
     );
   }
+  // A C lead (terminal for the chain, no cap) → raw count, threshold null.
+  assert.deepEqual(
+    attemptDotsInfo({ attempts: 2, attemptThreshold: null }, "Contacted — qualifying"),
+    { attempts: 2, threshold: null },
+    "C lead (no cap) → raw count",
+  );
   // Other status with 0 attempts → nothing.
-  assert.equal(attemptDotsInfo({ attempts: 0, attemptThreshold: 3 }, "Contacted — qualifying"), null,
+  assert.equal(attemptDotsInfo({ attempts: 0, attemptThreshold: 4 }, "Contacted — qualifying"), null,
     "qualifying with 0 attempts → null");
   // Terminal statuses never show dots, even with attempts logged.
   for (const st of ["Closed", "Lost"]) {

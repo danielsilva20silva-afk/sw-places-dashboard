@@ -35,13 +35,16 @@ export const PREFILLED_NO_ANSWER_NOTE = "Tried calling, no answer";
 // note (which stays, but the counter never reads note text for the anchor).
 export const DOWNGRADE_TITLE = "⤵️ Auto-downgrade";
 
-// Auto-downgrade thresholds: classification A moves to B on the 4th no-answer
-// attempt since the last real contact; B moves to C on the 3rd. C is terminal for
-// the chain (no further downgrade).
-const DOWNGRADE_TARGET = { A: "B", B: "C" };
-const DOWNGRADE_THRESHOLD = { A: 4, B: 3 };
-export function downgradeTarget(cls) { return DOWNGRADE_TARGET[cls] || null; }
-export function downgradeThreshold(cls) { return DOWNGRADE_THRESHOLD[cls] || null; }
+// Auto-downgrade: on the 4th no-answer attempt since the last real contact, ANY
+// non-terminal lead goes DIRECTLY to classification C — whether it was A, B or
+// unclassified (the "" key). C is terminal for the chain (no further downgrade), so
+// it maps to nothing. Normalise null/undefined classification to "" so an
+// unclassified lead resolves to C / 4 rather than null. The status gate (fires on any
+// non-terminal status) lives in Dashboard.jsx logNoAnswer.
+const DOWNGRADE_TARGET = { A: "C", B: "C", "": "C" };
+const DOWNGRADE_THRESHOLD = { A: 4, B: 4, "": 4 };
+export function downgradeTarget(cls) { return DOWNGRADE_TARGET[cls || ""] || null; }
+export function downgradeThreshold(cls) { return DOWNGRADE_THRESHOLD[cls || ""] || null; }
 
 // Statuses that count as REAL CONTACT the moment the user selects them (brandon
 // labels). Setting one logs a completed system action (see STATUS_CHANGE_TITLE)
@@ -74,21 +77,21 @@ export function noAnswerChipVisible(followupCadenceOn, status) {
 // non-terminal lead that has logged attempts since its last real contact — not only
 // the no-answer status — because Brandon logs the "No answer" chip from other
 // statuses (e.g. "Contacted — qualifying") too and expects to see the count.
-//   • NO_ANSWER_STATUS → keep the downgrade threshold cap (the "n / M" dots). This
-//     is the one status where auto-downgrade fires, so the cap is meaningful; the
-//     object is returned even at 0 attempts (unchanged from before — the empty
-//     threshold dots communicate the chain length).
-//   • any other non-terminal status WITH attempts > 0 → threshold:null, so the dots
-//     render the raw count ("n of n", no cap) — showing "n / M" there would imply a
-//     downgrade that never happens.
+//   • NO_ANSWER_STATUS → carry the downgrade threshold cap (the "n / 4" dots), even
+//     at 0 attempts — the empty threshold dots communicate the chain length.
+//   • any other non-terminal status WITH attempts > 0 → carry the cap too. The
+//     auto-downgrade to C now fires on ANY non-terminal status (not just no-answer),
+//     so "n / 4" is meaningful everywhere. The cap is null only for C leads (terminal
+//     for the chain), whose dots then render the raw count.
 //   • terminal (Closed/Lost), or no followup, or other status with 0 attempts → null.
 // Callers already gate on the followupCadence flag (brandon-only); the overridden
 // gate (Due-Today) stays with the caller. Pure — takes the computed followup record.
 export function attemptDotsInfo(followup, status) {
   if (!followup || isTerminalStatus(status)) return null;
   const attempts = followup.attempts || 0;
-  if (status === NO_ANSWER_STATUS) return { attempts, threshold: followup.attemptThreshold };
-  if (attempts > 0) return { attempts, threshold: null };
+  const threshold = followup.attemptThreshold || null;
+  if (status === NO_ANSWER_STATUS) return { attempts, threshold };
+  if (attempts > 0) return { attempts, threshold };
   return null;
 }
 
@@ -192,7 +195,9 @@ export function attemptStats(lead, actions = [], cls = (lead && lead.classificat
     else bump(key); // completed non-attempt action (incl the downgrade action) = anchor
   }
   const count = attempts.filter((k) => keyCmp(k, anchor) > 0).length;
-  return { attempts: count, threshold: DOWNGRADE_THRESHOLD[cls] || null };
+  // Threshold is 4 for A, B and unclassified (all downgrade to C on the 4th attempt),
+  // and null for C (terminal for the chain → no cap).
+  return { attempts: count, threshold: DOWNGRADE_THRESHOLD[cls || ""] || null };
 }
 
 // computeFollowup(lead, actions, opts?) → { lastContacted, nextFollowUp, isOverdue,
