@@ -1,19 +1,45 @@
 import serverConfig from "./_config.js";
 import { getContext } from "./_adapters/supabase.js";
+import { getSheetsContext } from "./_adapters/googleAuth.js";
 import dataAdapter from "./_adapters/index.js";
 import { assembleAdsInsights, metaDatePreset } from "./_adapters/adsInsights.js";
 
-// Combined Supabase-backed store for two brandon-only features, behind ONE
+/* global process */ // Node serverless runtime; eslint's config only sets browser globals.
+
+// Combined Supabase-backed store for several brandon-only features, behind ONE
 // serverless function (Vercel Hobby caps deployments at 12 functions). Dispatch
 // by ?resource=:
-//   • resource=links     → lead-merge links   (feature: dedupe)     — see below
-//   • resource=templates → WhatsApp templates  (feature: templates)  — see below
+//   • resource=links       → lead-merge links    (feature: dedupe)
+//   • resource=templates   → WhatsApp templates   (feature: templates)
+//   • resource=greetings   → greeting snippets     (feature: templates)
+//   • resource=actions     → lead actions log      (feature: actions)
+//   • resource=archive     → lead archive          (feature: archive)
+//   • resource=ads-insights→ Meta ad performance   (feature: adsInsights)
+//   • resource=meta-pull   → Meta leads SAFETY NET  (feature: adsInsights) — below
 //
 // Each resource keeps the exact behaviour of its former standalone endpoint; only
 // the route changed (/api/lead-links → /api/brandon-store?resource=links, and
 // /api/wa-templates → /api/brandon-store?resource=templates). Reuses the brandon
 // Supabase service-role client. Frozen files untouched; swplaces never calls this
-// (both features are off there).
+// (every feature is off there).
+//
+// ── meta-pull: operations / cron setup (for Daniel) ──
+// A fallback that pulls leads directly from Meta's Leads Center into the dedicated
+// "AI CLAUDE PULL" tab of the master Sheet, so a broken Meta→Sheets integration
+// never silently loses a lead. It is NOT public — every call must send the header
+//   x-pull-token: <META_PULL_SECRET>
+// (401 otherwise). The once-daily Vercel cron (see vercel.json) is only a backstop;
+// the REAL driver is an EXTERNAL scheduler hitting it every ~15 min:
+//   POST https://<brandon-domain>/api/brandon-store?resource=meta-pull
+//   header  x-pull-token: <META_PULL_SECRET>
+// Point cron-job.org (or the Apps Script "Meta Leads Notifier") at that URL.
+// ENV (set in Vercel — brandon project): META_PULL_SECRET (new random secret),
+// META_PAGE_ID (default 111053964554949), META_PULL_LOOKBACK_HOURS (default 72).
+// Reuses the existing GOOGLE_* (Sheets write), SUPABASE_* and app_config
+// meta_ads_token. The daily Vercel cron can't send a custom header, so when the
+// optional CRON_SECRET env is set, Vercel's own "Authorization: Bearer <CRON_SECRET>"
+// is accepted too (Vercel injects it on cron invocations). cron-job.org with the
+// x-pull-token header remains the primary, 15-min driver.
 
 const s = (v) => (v == null ? "" : String(v));
 
@@ -371,6 +397,44 @@ const META_PRESETS = new Set(["7d", "14d", "30d", "maximum"]);
 const META_PAGE_LIMIT = 200;
 const META_MAX_PAGES = 25;
 
+// ── Meta lead "puller" safety net (resource=meta-pull) ──
+// A fallback that pulls leads straight from Meta's Leads Center into a dedicated
+// Sheet tab so a broken Meta→Sheets CRM integration can never silently lose a
+// lead. Auth is a shared secret (x-pull-token), NOT a dashboard session — only an
+// external scheduler (cron-job.org / the Apps Script "Meta Leads Notifier", every
+// ~15 min) and the once-daily Vercel cron call it. See handleMetaPull below.
+const META_PAGE_ID = s(process.env.META_PAGE_ID).trim() || "111053964554949";
+const META_PULL_LOOKBACK_HOURS = Number(process.env.META_PULL_LOOKBACK_HOURS) || 72;
+// The single dedicated tab in the MASTER spreadsheet. Its row schema mirrors a
+// native Meta tab (STANDARD_COLS + per-form question columns) so metaLeadsSheet.js
+// reads it identically; cross-tab de-dupe is handled downstream by getLeads.
+const PULL_TAB = "AI CLAUDE PULL";
+const PULL_BASE_COLS = [
+  "id", "created_time", "ad_id", "ad_name", "adset_id", "adset_name",
+  "campaign_id", "campaign_name", "form_id", "form_name", "is_organic",
+  "platform", "email", "full_name", "phone", "lead_status", "classification",
+];
+// Fields requested per lead from /<FORM_ID>/leads.
+const PULL_LEAD_FIELDS = [
+  "id", "created_time", "ad_id", "ad_name", "adset_id", "adset_name",
+  "campaign_id", "campaign_name", "form_id", "form_name", "is_organic",
+  "platform", "field_data",
+].join(",");
+
+// Contact-field matching — IDENTICAL to api/_adapters/metaLeadsSheet.js's reader
+// (normHeader + alias sets), so Meta's native prefill fields land in the same
+// standard columns the reader resolves (native "full_name"/"phone_number"/"email"
+// → full_name/phone/email), and anything else is kept as a custom-question column.
+const normHeader = (h) =>
+  s(h).normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]/gi, "").toLowerCase();
+const PULL_PHONE_ALIASES = new Set(["phone", "phonenumber", "contactnumber", "mobile", "mobilenumber", "telephone"]);
+const PULL_EMAIL_ALIASES = new Set(["email", "emailaddress", "emailid", "mail"]);
+const PULL_NAME_ALIASES = new Set(["fullname", "name"]);
+
+// Quote a tab title for A1 notation (spaces/accents need single quotes; embedded
+// quotes double). Same rule as metaLeadsSheet.js's a1Tab.
+const pullA1Tab = (title) => `'${s(title).replace(/'/g, "''")}'`;
+
 // Per-instance (warm) cache: preset → { at, payload }. Survives within one lambda
 // instance only; the app_config row below covers cross-instance reuse.
 const adsMemCache = new Map();
@@ -458,6 +522,32 @@ async function metaFetchAll(params, token, edge = "insights") {
     url = json?.paging?.next || "";
   }
   return { data: out };
+}
+
+// Generic paged GET on an ARBITRARY Graph node edge (e.g. /<PAGE_ID>/leadgen_forms
+// or /<FORM_ID>/leads) — unlike metaFetchAll, which is hardwired to the ad account.
+// Follows paging.next to completion (capped) and throws the same MetaError the
+// caller maps to a clean message. Used by the meta-pull safety net.
+async function metaNodeFetchAll(node, edge, params, token) {
+  const base = `https://graph.facebook.com/${META_API_VERSION}/${node}/${edge}`;
+  const qs = new URLSearchParams({ ...params, access_token: token, limit: String(META_PAGE_LIMIT) });
+  let url = `${base}?${qs.toString()}`;
+  const out = [];
+  for (let page = 0; page < META_MAX_PAGES && url; page++) {
+    let resp, json;
+    try {
+      resp = await fetch(url);
+      json = await resp.json();
+    } catch (err) {
+      throw new MetaError(`Couldn't reach Meta: ${err?.message || err}`, "network");
+    }
+    if (json?.error) {
+      throw new MetaError(s(json.error.message) || "Meta API error.", isTokenError(json.error) ? "token" : "meta");
+    }
+    if (Array.isArray(json?.data)) out.push(...json.data);
+    url = json?.paging?.next || "";
+  }
+  return out;
 }
 
 // Preview iframe format to request from the previews edge. Tried in order per ad
@@ -715,6 +805,265 @@ async function handleAdsInsights(req, res, supabase) {
   }
 }
 
+// ───────────────────────── meta-pull: pure helpers ─────────────────────────
+// Exported for unit tests (no network / Google needed). handleMetaPull wires the
+// real Meta fetch + Sheets client around them.
+
+// Auth gate: the request must carry x-pull-token === META_PULL_SECRET. Fails
+// closed — an unset/empty secret authorizes nobody.
+export function isPullAuthorized(req, secret) {
+  const want = s(secret).trim();
+  if (!want) return false;
+  const got = s(req?.headers?.["x-pull-token"]).trim();
+  return got.length > 0 && got === want;
+}
+
+// The daily Vercel cron can't set x-pull-token. When CRON_SECRET is configured,
+// Vercel adds "Authorization: Bearer <CRON_SECRET>" to its cron invocations — accept
+// that as a second, cron-only path. Fails closed when CRON_SECRET is unset.
+export function isVercelCron(req, cronSecret) {
+  const want = s(cronSecret).trim();
+  if (!want) return false;
+  return s(req?.headers?.authorization).trim() === `Bearer ${want}`;
+}
+
+// Flatten a lead's field_data (array of { name, values:[…] }) into a column→value
+// map. Native prefill fields collapse to the standard columns (email/full_name/
+// phone) via the same aliases the reader resolves with; every other field becomes
+// a custom-question column keyed by its field name. First non-empty value wins.
+export function flattenFieldData(fieldData) {
+  const out = {};
+  for (const f of Array.isArray(fieldData) ? fieldData : []) {
+    const rawName = s(f?.name).trim();
+    if (!rawName) continue;
+    const value = Array.isArray(f?.values)
+      ? f.values.map((v) => s(v)).filter(Boolean).join(", ")
+      : s(f?.values);
+    if (!value) continue;
+    const n = normHeader(rawName);
+    let col;
+    if (PULL_EMAIL_ALIASES.has(n)) col = "email";
+    else if (PULL_PHONE_ALIASES.has(n)) col = "phone";
+    else if (PULL_NAME_ALIASES.has(n)) col = "full_name";
+    else col = rawName;
+    if (out[col] == null || out[col] === "") out[col] = value;
+  }
+  return out;
+}
+
+// Core of the pull: walk every form, pull its leads via the injected fetcher,
+// filter by the lookback window, de-dupe by id (within this run + against the
+// tab's existing ids), flatten field_data and extend the header with any new
+// question columns. Per-form errors are isolated (one form failing never sinks
+// the rest); a token error short-circuits (no form will work) with the canonical
+// renew message. Returns the final header, aligned row matrix, per-form counts,
+// errors and counters. Never throws.
+export async function buildPullRows({ forms, fetchFormLeads, existingIds, baseHeader, cutoffMs }) {
+  const header = (baseHeader && baseHeader.length ? baseHeader.slice() : PULL_BASE_COLS.slice());
+  const colSet = new Set(header);
+  const seen = new Set(existingIds || []);
+  const flatRows = [];
+  const perForm = [];
+  const errors = [];
+  let leadsSeen = 0;
+
+  for (const form of forms || []) {
+    const formName = s(form?.name) || s(form?.id);
+    let leads;
+    try {
+      leads = await fetchFormLeads(form?.id);
+    } catch (err) {
+      if (err?.code === "token") { errors.push("Meta token expired — renew it"); break; }
+      errors.push(`${formName}: ${s(err?.message) || "erro"}`);
+      perForm.push({ form_name: formName, new: 0 });
+      continue;
+    }
+    let newCount = 0;
+    for (const lead of Array.isArray(leads) ? leads : []) {
+      leadsSeen++;
+      const id = s(lead?.id);
+      if (!id) continue;
+      const createdMs = Date.parse(s(lead?.created_time));
+      if (cutoffMs && Number.isFinite(createdMs) && createdMs < cutoffMs) continue;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const flat = {
+        id,
+        created_time: s(lead?.created_time),
+        ad_id: s(lead?.ad_id),
+        ad_name: s(lead?.ad_name),
+        adset_id: s(lead?.adset_id),
+        adset_name: s(lead?.adset_name),
+        campaign_id: s(lead?.campaign_id),
+        campaign_name: s(lead?.campaign_name),
+        form_id: s(lead?.form_id) || s(form?.id),
+        form_name: s(lead?.form_name) || formName,
+        is_organic: lead?.is_organic == null ? "" : String(lead.is_organic),
+        platform: s(lead?.platform),
+      };
+      const mapped = flattenFieldData(lead?.field_data);
+      for (const [k, v] of Object.entries(mapped)) {
+        if (flat[k] == null || flat[k] === "") flat[k] = v;
+        if (!colSet.has(k)) { colSet.add(k); header.push(k); }
+      }
+      flatRows.push(flat);
+      newCount++;
+    }
+    perForm.push({ form_name: formName, new: newCount });
+  }
+
+  const rows = flatRows.map((flat) => header.map((col) => (flat[col] == null ? "" : s(flat[col]))));
+  return { header, rows, perForm, errors, leadsSeen, leadsNew: rows.length };
+}
+
+// ───────────────────────── meta-pull: request handler ─────────────────────────
+// POST /api/brandon-store?resource=meta-pull   (header: x-pull-token: <secret>)
+// Never throws a 500 — per-form failures are collected; token errors come back as
+// a clean renew message. Returns { forms_checked, leads_seen, leads_new_written,
+// per_form, errors }.
+async function handleMetaPull(req, res, supabase) {
+  if (!isPullAuthorized(req, process.env.META_PULL_SECRET) && !isVercelCron(req, process.env.CRON_SECRET)) {
+    return res.status(401).json({ error: "Não autorizado." });
+  }
+
+  const summary = { forms_checked: 0, leads_seen: 0, leads_new_written: 0, per_form: [], errors: [] };
+
+  // 1) Meta token (from app_config, same as ads-insights). Empty → treat as a
+  //    token problem (nothing to pull with).
+  const token = await readMetaToken(supabase);
+  if (!token) {
+    summary.errors.push("Meta token expired — renew it");
+    return res.status(200).json(summary);
+  }
+
+  // 2) Google Sheets (MASTER spreadsheet = the FIRST configured id).
+  const sheetsCtx = getSheetsContext();
+  if (!sheetsCtx) {
+    summary.errors.push("Google Sheets não configurado (GOOGLE_* em falta).");
+    return res.status(200).json(summary);
+  }
+  const { sheets } = sheetsCtx;
+  const masterId = s(sheetsCtx.spreadsheetId).split(",").map((x) => x.trim()).filter(Boolean)[0];
+  if (!masterId) {
+    summary.errors.push("GOOGLE_SHEETS_ID vazio.");
+    return res.status(200).json(summary);
+  }
+
+  // 3) Ensure the dedicated tab exists; read its current header + ids (de-dupe).
+  let tabExists;
+  try {
+    const meta = await sheets.spreadsheets.get({ spreadsheetId: masterId, fields: "sheets.properties(title)" });
+    tabExists = (meta.data.sheets || []).some((sh) => s(sh.properties?.title) === PULL_TAB);
+  } catch (err) {
+    summary.errors.push(`Não consegui ler o spreadsheet: ${s(err?.message) || err}`);
+    return res.status(200).json(summary);
+  }
+
+  let existingHeader = [];
+  const existingIds = new Set();
+  if (!tabExists) {
+    try {
+      await sheets.spreadsheets.batchUpdate({
+        spreadsheetId: masterId,
+        requestBody: { requests: [{ addSheet: { properties: { title: PULL_TAB } } }] },
+      });
+    } catch (err) {
+      summary.errors.push(`Não consegui criar a tab "${PULL_TAB}": ${s(err?.message) || err}`);
+      return res.status(200).json(summary);
+    }
+  } else {
+    try {
+      const resp = await sheets.spreadsheets.values.get({ spreadsheetId: masterId, range: `${pullA1Tab(PULL_TAB)}!A1:AZ` });
+      const values = resp.data.values || [];
+      existingHeader = (values[0] || []).map((h) => s(h).trim());
+      const idCol = existingHeader.indexOf("id");
+      if (idCol >= 0) {
+        for (const row of values.slice(1)) {
+          const v = s(row[idCol]).trim();
+          if (v) existingIds.add(v);
+        }
+      }
+    } catch (err) {
+      summary.errors.push(`Não consegui ler a tab "${PULL_TAB}": ${s(err?.message) || err}`);
+      return res.status(200).json(summary);
+    }
+  }
+  const baseHeader = existingHeader.length ? existingHeader : PULL_BASE_COLS.slice();
+
+  // 4) List ALL lead forms on the page.
+  let forms;
+  try {
+    forms = await metaNodeFetchAll(META_PAGE_ID, "leadgen_forms", { fields: "id,name,status" }, token);
+  } catch (err) {
+    if (err?.code === "token") summary.errors.push("Meta token expired — renew it");
+    else summary.errors.push(`Não consegui listar os formulários: ${s(err?.message) || err}`);
+    return res.status(200).json(summary);
+  }
+  summary.forms_checked = forms.length;
+
+  // 5) Pull every form's leads within the lookback window (incremental).
+  const cutoffMs = Date.now() - META_PULL_LOOKBACK_HOURS * 3600 * 1000;
+  const cutoffSec = Math.floor(cutoffMs / 1000);
+  const built = await buildPullRows({
+    forms,
+    fetchFormLeads: (formId) =>
+      metaNodeFetchAll(
+        formId,
+        "leads",
+        {
+          fields: PULL_LEAD_FIELDS,
+          filtering: JSON.stringify([{ field: "time_created", operator: "GREATER_THAN", value: cutoffSec }]),
+        },
+        token
+      ),
+    existingIds,
+    baseHeader,
+    cutoffMs,
+  });
+
+  summary.leads_seen = built.leadsSeen;
+  summary.per_form = built.perForm;
+  summary.errors.push(...built.errors);
+
+  // 6) Write header (create / grow) then append the new rows.
+  const headerGrew = built.header.length !== baseHeader.length || built.header.some((h, i) => h !== baseHeader[i]);
+  try {
+    if (!tabExists) {
+      await sheets.spreadsheets.values.update({
+        spreadsheetId: masterId,
+        range: `${pullA1Tab(PULL_TAB)}!A1`,
+        valueInputOption: "RAW",
+        requestBody: { values: [built.header, ...built.rows] },
+      });
+    } else {
+      if (headerGrew) {
+        await sheets.spreadsheets.values.update({
+          spreadsheetId: masterId,
+          range: `${pullA1Tab(PULL_TAB)}!A1`,
+          valueInputOption: "RAW",
+          requestBody: { values: [built.header] },
+        });
+      }
+      if (built.rows.length) {
+        await sheets.spreadsheets.values.append({
+          spreadsheetId: masterId,
+          range: `${pullA1Tab(PULL_TAB)}!A1`,
+          valueInputOption: "RAW",
+          insertDataOption: "INSERT_ROWS",
+          requestBody: { values: built.rows },
+        });
+      }
+    }
+    summary.leads_new_written = built.rows.length;
+  } catch (err) {
+    summary.errors.push(`Não consegui escrever na tab "${PULL_TAB}": ${s(err?.message) || err}`);
+    return res.status(200).json(summary);
+  }
+
+  console.log(`meta-pull: ${summary.forms_checked} forms, ${summary.leads_seen} seen, ${summary.leads_new_written} new${summary.errors.length ? `, ${summary.errors.length} error(s)` : ""}`);
+  return res.status(200).json(summary);
+}
+
 // ───────────────────────────── dispatch ─────────────────────────────
 export default async function handler(req, res) {
   const resource = s(req.query?.resource).trim();
@@ -735,9 +1084,15 @@ export default async function handler(req, res) {
   if (resource === "ads-insights" && !serverConfig.adsInsights) {
     return res.status(403).json({ error: "Ads não está disponível para este cliente." });
   }
-  const KNOWN = ["links", "templates", "greetings", "actions", "archive", "ads-insights"];
+  // meta-pull is a brandon-only safety net (same Meta feature family as ads).
+  // Its OWN auth is the x-pull-token secret (checked inside handleMetaPull); the
+  // feature flag just keeps swplaces from ever reaching it.
+  if (resource === "meta-pull" && !serverConfig.adsInsights) {
+    return res.status(403).json({ error: "Indisponível para este cliente." });
+  }
+  const KNOWN = ["links", "templates", "greetings", "actions", "archive", "ads-insights", "meta-pull"];
   if (!KNOWN.includes(resource)) {
-    return res.status(400).json({ error: "resource inválido (usa 'links', 'templates', 'greetings', 'actions', 'archive' ou 'ads-insights')." });
+    return res.status(400).json({ error: "resource inválido (usa 'links', 'templates', 'greetings', 'actions', 'archive', 'ads-insights' ou 'meta-pull')." });
   }
 
   // Supabase configured? (missing env → friendly, never a crash)
@@ -752,6 +1107,7 @@ export default async function handler(req, res) {
     if (resource === "actions") return await handleActions(req, res, ctx.supabase);
     if (resource === "archive") return await handleArchive(req, res, ctx.supabase);
     if (resource === "ads-insights") return await handleAdsInsights(req, res, ctx.supabase);
+    if (resource === "meta-pull") return await handleMetaPull(req, res, ctx.supabase);
     return await handleTemplates(req, res, ctx.supabase);
   } catch (err) {
     if (err?.expose) return res.status(err.status).json({ error: err.message });

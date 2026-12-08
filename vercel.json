@@ -1,3 +1,6 @@
 {
-  "rewrites": [{ "source": "/(.*)", "destination": "/" }]
+  "rewrites": [{ "source": "/(.*)", "destination": "/" }],
+  "crons": [
+    { "path": "/api/brandon-store?resource=meta-pull", "schedule": "0 6 * * *" }
+  ]
 }
