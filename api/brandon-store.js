@@ -921,9 +921,65 @@ export async function buildPullRows({ forms, fetchFormLeads, existingIds, baseHe
 // Never throws a 500 — per-form failures are collected; token errors come back as
 // a clean renew message. Returns { forms_checked, leads_seen, leads_new_written,
 // per_form, errors }.
+// Raw Graph GET that returns the parsed JSON as-is (Meta's error object included)
+// WITHOUT throwing or masking — for the secret-gated meta-pull diagnostics only.
+// The token goes in the query (server-side) but is NEVER returned.
+async function metaRawGet(path, params, token) {
+  const qs = new URLSearchParams({ ...params, access_token: token });
+  const url = `https://graph.facebook.com/${META_API_VERSION}/${path}?${qs.toString()}`;
+  try {
+    const resp = await fetch(url);
+    const json = await resp.json().catch(() => ({}));
+    return { http: resp.status, json };
+  } catch (err) {
+    return { http: 0, json: { fetch_error: s(err?.message) || String(err) } };
+  }
+}
+
+// Secret-gated diagnostics for the puller (?debug=1). Surfaces the REAL Meta
+// error for the exact two edges the puller uses (/<page>/leadgen_forms and a
+// sample /<form>/leads), plus the stored token's identity and granted scopes, so
+// a scope/asset gap can be told apart from genuine expiry. Never echoes the token
+// value (only its length) and never returns lead PII (sample asks id/created_time
+// only). Reachable only with a valid x-pull-token (checked by the caller).
+async function metaPullDiagnostics(res, supabase) {
+  const token = await readMetaToken(supabase);
+  const out = {
+    page_id: META_PAGE_ID,
+    ad_account_id: META_AD_ACCOUNT_ID,
+    api_version: META_API_VERSION,
+    token_present: !!token,
+    token_len: token.length, // length only — never the value
+  };
+  if (!token) return res.status(200).json(out);
+
+  // Token introspection. /debug_token self-introspection may be limited for a
+  // system-user token, so /me/permissions is the authoritative scope list.
+  const dbg = await metaRawGet("debug_token", { input_token: token }, token);
+  out.debug_token = dbg.json?.data || dbg.json;
+  out.me = (await metaRawGet("me", { fields: "id,name" }, token)).json;
+  out.permissions = (await metaRawGet("me/permissions", {}, token)).json;
+
+  // The two calls the puller actually makes — raw error, unmasked.
+  const formsResp = await metaRawGet(`${META_PAGE_ID}/leadgen_forms`, { fields: "id,name,status", limit: "5" }, token);
+  out.leadgen_forms = { http: formsResp.http, ...formsResp.json };
+  const firstForm = Array.isArray(formsResp.json?.data) ? formsResp.json.data[0] : null;
+  if (firstForm?.id) {
+    // id/created_time only — enough to prove leads access, no PII returned.
+    const leadsResp = await metaRawGet(`${firstForm.id}/leads`, { fields: "id,created_time", limit: "1" }, token);
+    out.leads_sample = { form_id: firstForm.id, http: leadsResp.http, ...leadsResp.json };
+  }
+  return res.status(200).json(out);
+}
+
 async function handleMetaPull(req, res, supabase) {
   if (!isPullAuthorized(req, process.env.META_PULL_SECRET) && !isVercelCron(req, process.env.CRON_SECRET)) {
     return res.status(401).json({ error: "Não autorizado." });
+  }
+
+  // Secret-gated diagnostics (safe to keep: only a valid x-pull-token reaches here).
+  if (s(req.query?.debug).trim() === "1") {
+    return await metaPullDiagnostics(res, supabase);
   }
 
   const summary = { forms_checked: 0, leads_seen: 0, leads_new_written: 0, per_form: [], errors: [] };
