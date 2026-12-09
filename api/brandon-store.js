@@ -936,6 +936,25 @@ async function metaRawGet(path, params, token) {
   }
 }
 
+// The Page edges (/<page>/leadgen_forms and /<form>/leads) MUST be called with a
+// PAGE access token, not the user/system-user token (Meta returns OAuthException
+// #190 "This method must be called with a Page Access Token" otherwise — which the
+// ad-account edges, used by ads-insights, do NOT require). Exchange the stored
+// system-user token for the page token once via GET /<page_id>?fields=access_token.
+// For a SYSTEM USER with a role on the page, the returned page token is itself
+// long-lived. Throws a MetaError the caller maps (token vs other).
+async function fetchPageToken(pageId, userToken) {
+  const { json } = await metaRawGet(pageId, { fields: "access_token" }, userToken);
+  if (json?.error) {
+    throw new MetaError(s(json.error.message) || "Page token error.", isTokenError(json.error) ? "token" : "meta");
+  }
+  const pt = s(json?.access_token).trim();
+  if (!pt) {
+    throw new MetaError("Meta returned no Page access token (is the system user assigned to the Page with a role?).", "meta");
+  }
+  return pt;
+}
+
 // Secret-gated diagnostics for the puller (?debug=1). Surfaces the REAL Meta
 // error for the exact two edges the puller uses (/<page>/leadgen_forms and a
 // sample /<form>/leads), plus the stored token's identity and granted scopes, so
@@ -960,13 +979,25 @@ async function metaPullDiagnostics(res, supabase) {
   out.me = (await metaRawGet("me", { fields: "id,name" }, token)).json;
   out.permissions = (await metaRawGet("me/permissions", {}, token)).json;
 
-  // The two calls the puller actually makes — raw error, unmasked.
-  const formsResp = await metaRawGet(`${META_PAGE_ID}/leadgen_forms`, { fields: "id,name,status", limit: "5" }, token);
+  // Exchange for the PAGE token (the Page edges require it, #190 otherwise).
+  let pageToken = "";
+  const pageTokenResp = await metaRawGet(META_PAGE_ID, { fields: "access_token" }, token);
+  if (pageTokenResp.json?.error) {
+    out.page_token_error = pageTokenResp.json.error;
+  } else {
+    pageToken = s(pageTokenResp.json?.access_token).trim();
+  }
+  out.page_token_present = !!pageToken;
+
+  // The two calls the puller actually makes — raw error, unmasked — with the PAGE
+  // token (falls back to the user token if the exchange failed, to show #190).
+  const edgeToken = pageToken || token;
+  const formsResp = await metaRawGet(`${META_PAGE_ID}/leadgen_forms`, { fields: "id,name,status", limit: "5" }, edgeToken);
   out.leadgen_forms = { http: formsResp.http, ...formsResp.json };
   const firstForm = Array.isArray(formsResp.json?.data) ? formsResp.json.data[0] : null;
   if (firstForm?.id) {
     // id/created_time only — enough to prove leads access, no PII returned.
-    const leadsResp = await metaRawGet(`${firstForm.id}/leads`, { fields: "id,created_time", limit: "1" }, token);
+    const leadsResp = await metaRawGet(`${firstForm.id}/leads`, { fields: "id,created_time", limit: "1" }, edgeToken);
     out.leads_sample = { form_id: firstForm.id, http: leadsResp.http, ...leadsResp.json };
   }
   return res.status(200).json(out);
@@ -1046,10 +1077,23 @@ async function handleMetaPull(req, res, supabase) {
   }
   const baseHeader = existingHeader.length ? existingHeader : PULL_BASE_COLS.slice();
 
-  // 4) List ALL lead forms on the page.
+  // 3b) Exchange the system-user token for the PAGE access token — the Page edges
+  //     below require it (see fetchPageToken). The ad-account side never did, which
+  //     is why ads-insights worked while the puller returned #190 (masked as "token
+  //     expired"). All /<page>/… and /<form>/… calls use pageToken from here on.
+  let pageToken;
+  try {
+    pageToken = await fetchPageToken(META_PAGE_ID, token);
+  } catch (err) {
+    if (err?.code === "token") summary.errors.push("Meta token expired — renew it");
+    else summary.errors.push(`Não consegui obter o Page access token: ${s(err?.message) || err}`);
+    return res.status(200).json(summary);
+  }
+
+  // 4) List ALL lead forms on the page (with the PAGE token).
   let forms;
   try {
-    forms = await metaNodeFetchAll(META_PAGE_ID, "leadgen_forms", { fields: "id,name,status" }, token);
+    forms = await metaNodeFetchAll(META_PAGE_ID, "leadgen_forms", { fields: "id,name,status" }, pageToken);
   } catch (err) {
     if (err?.code === "token") summary.errors.push("Meta token expired — renew it");
     else summary.errors.push(`Não consegui listar os formulários: ${s(err?.message) || err}`);
@@ -1057,7 +1101,7 @@ async function handleMetaPull(req, res, supabase) {
   }
   summary.forms_checked = forms.length;
 
-  // 5) Pull every form's leads within the lookback window (incremental).
+  // 5) Pull every form's leads within the lookback window (incremental, PAGE token).
   const cutoffMs = Date.now() - META_PULL_LOOKBACK_HOURS * 3600 * 1000;
   const cutoffSec = Math.floor(cutoffMs / 1000);
   const built = await buildPullRows({
@@ -1070,7 +1114,7 @@ async function handleMetaPull(req, res, supabase) {
           fields: PULL_LEAD_FIELDS,
           filtering: JSON.stringify([{ field: "time_created", operator: "GREATER_THAN", value: cutoffSec }]),
         },
-        token
+        pageToken
       ),
     existingIds,
     baseHeader,
