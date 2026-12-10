@@ -139,6 +139,12 @@ export const ownsId = (id) => String(id).startsWith("l:");
 
 const s = (v) => (v == null ? "" : String(v));
 
+// Normalize a Meta lead id for cross-tab matching: trim, lowercase, drop a leading
+// "l:" prefix. Native tabs store ids as "l:<n>"; a lead recovered into the pull tab
+// before the puller prefixed ids could be the bare "<n>". Matching on this key lets
+// the two collapse to one lead (native wins — see dedupeByIdPreferNative/updateLead).
+const idKey = (x) => s(x).trim().toLowerCase().replace(/^l:/, "");
+
 // Quote a tab title for A1 notation. Meta tab names contain spaces/accents
 // (e.g. "Quadradinhos Nº8"), which MUST be single-quoted; embedded quotes double.
 function a1Tab(title) {
@@ -478,10 +484,10 @@ export function tabRank(title) {
 // surviving lead matches the row updateLead writes to. Ties (same rank) keep the
 // first seen. Input items are { lead, rank }; display order is first-seen order.
 export function dedupeByIdPreferNative(items) {
-  const best = new Map(); // id → { lead, rank }
+  const best = new Map(); // id key → { lead, rank }
   const order = [];
   for (const it of items || []) {
-    const key = s(it?.lead?.id);
+    const key = idKey(it?.lead?.id);
     if (!key) continue;
     const prev = best.get(key);
     if (!prev) { best.set(key, it); order.push(key); continue; }
@@ -558,7 +564,7 @@ export async function updateLead(ctx, id, b) {
   let target = null; // { tab, dataIdx, rank }
   for (const tab of tabGroups.flat()) {
     if (tab.idx.id == null) continue;
-    const dataIdx = tab.rows.findIndex((row) => row && s(row[tab.idx.id]) === s(id));
+    const dataIdx = tab.rows.findIndex((row) => row && idKey(row[tab.idx.id]) === idKey(id));
     if (dataIdx === -1) continue;
     const rank = tabRank(tab.title);
     if (!target || rank < target.rank) target = { tab, dataIdx, rank };
