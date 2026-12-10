@@ -440,6 +440,16 @@ const PULL_NAME_ALIASES = new Set(["fullname", "name"]);
 // quotes double). Same rule as metaLeadsSheet.js's a1Tab.
 const pullA1Tab = (title) => `'${s(title).replace(/'/g, "''")}'`;
 
+// Meta lead ids in the native Sheet tabs carry Meta's "l:" prefix (the reader's
+// ownsId keys on it to route these leads to the Meta adapter); the Graph API
+// returns the BARE numeric id. Write the pull tab's id in the SAME "l:" form so a
+// recovered lead is recognised as a Meta lead AND de-dupes against its native twin
+// (without this, a bare id never matches the native "l:…" id — the lead shows
+// twice and its edits don't route). Compare ids with the prefix normalized away so
+// a bare-id row written before this fix still de-dupes.
+const pullLeadId = (metaId) => { const v = s(metaId).trim(); return v ? (v.startsWith("l:") ? v : `l:${v}`) : ""; };
+const pullIdKey = (x) => s(x).trim().toLowerCase().replace(/^l:/, "");
+
 // Per-instance (warm) cache: preset → { at, payload }. Survives within one lambda
 // instance only; the app_config row below covers cross-instance reuse.
 const adsMemCache = new Map();
@@ -866,7 +876,9 @@ export function flattenFieldData(fieldData) {
 export async function buildPullRows({ forms, fetchFormLeads, existingIds, baseHeader, cutoffMs }) {
   const header = (baseHeader && baseHeader.length ? baseHeader.slice() : PULL_BASE_COLS.slice());
   const colSet = new Set(header);
-  const seen = new Set(existingIds || []);
+  // Normalize existing ids (native "l:…" and any legacy bare pull ids) to a common
+  // key so a lead already present in ANY tab is skipped regardless of id format.
+  const seen = new Set([...(existingIds || [])].map(pullIdKey));
   const flatRows = [];
   const perForm = [];
   const errors = [];
@@ -886,12 +898,13 @@ export async function buildPullRows({ forms, fetchFormLeads, existingIds, baseHe
     let newCount = 0;
     for (const lead of Array.isArray(leads) ? leads : []) {
       leadsSeen++;
-      const id = s(lead?.id);
+      const id = pullLeadId(lead?.id); // write the native "l:…" form
       if (!id) continue;
       const createdMs = Date.parse(s(lead?.created_time));
       if (cutoffMs && Number.isFinite(createdMs) && createdMs < cutoffMs) continue;
-      if (seen.has(id)) continue;
-      seen.add(id);
+      const k = pullIdKey(id);
+      if (seen.has(k)) continue;
+      seen.add(k);
       const flat = {
         id,
         created_time: s(lead?.created_time),
