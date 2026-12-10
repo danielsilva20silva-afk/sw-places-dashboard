@@ -53,6 +53,15 @@ const STANDARD_COLS = new Set([
 // and can't import the frontend config).
 const DASHBOARD_STATUSES = ["New", "Contacted — no answer", "Contacted — qualifying", "Contacted — answered", "Viewing booked", "Closed", "Lost"];
 
+// The puller's safety-net tab (see api/brandon-store.js handleMetaPull). A lead
+// recovered there may ALSO exist in its NATIVE Meta form tab under the same id.
+// When an id appears in both, the native tab is the single source of truth for
+// BOTH the read-side de-dupe and the write-side locate (see tabRank below), so a
+// status / classification edit is always read from, and written to, the SAME
+// (native) row — never shadowed by the pull tab. Keep in sync with brandon-store
+// PULL_TAB.
+export const PULL_TAB_TITLE = "AI CLAUDE PULL";
+
 // Domain error the endpoints surface directly (duck-typed via `.expose`).
 export class DataError extends Error {
   constructor(status, message) {
@@ -455,31 +464,45 @@ function rowToLead(row, idx, header) {
   };
 }
 
-// De-dupe leads by the Meta id column (ids are globally unique; a lead should
-// live in exactly one tab, but this guards against accidental duplicates).
-function dedupeById(leads) {
-  const seen = new Set();
-  const out = [];
-  for (const l of leads) {
-    const key = s(l.id);
-    if (!key || seen.has(key)) continue;
-    seen.add(key);
-    out.push(l);
-  }
-  return out;
+// Tab priority when one id lives in more than one tab: native Meta form tabs win
+// (rank 0) over the puller's safety-net tab (rank 1). BOTH getLeads' de-dupe and
+// updateLead's locate use this, so the dashboard shows and edits the SAME row.
+// Case/space-insensitive match on the title (normHeader strips spacing & case).
+export function tabRank(title) {
+  return normHeader(title) === normHeader(PULL_TAB_TITLE) ? 1 : 0;
 }
 
-// All non-test leads across EVERY tab of one spreadsheet. Throws on read failure
-// (the caller decides how to degrade).
-async function leadsFromSpreadsheet(sheets, spreadsheetId) {
+// De-dupe by the Meta id column. A lead can transiently live in two tabs — its
+// native Meta form tab AND the pull tab — under the same id; when it does, keep the
+// row from the lowest-rank tab (native beats pull), REGARDLESS of tab order, so the
+// surviving lead matches the row updateLead writes to. Ties (same rank) keep the
+// first seen. Input items are { lead, rank }; display order is first-seen order.
+export function dedupeByIdPreferNative(items) {
+  const best = new Map(); // id → { lead, rank }
+  const order = [];
+  for (const it of items || []) {
+    const key = s(it?.lead?.id);
+    if (!key) continue;
+    const prev = best.get(key);
+    if (!prev) { best.set(key, it); order.push(key); continue; }
+    if (it.rank < prev.rank) best.set(key, { ...it }); // lower rank (native) wins
+  }
+  return order.map((k) => best.get(k).lead);
+}
+
+// All non-test leads across EVERY tab of one spreadsheet, each tagged with its tab
+// rank (native=0, pull=1) so the cross-tab de-dupe can prefer the native row.
+// Throws on read failure (the caller decides how to degrade).
+async function rankedLeadsFromSpreadsheet(sheets, spreadsheetId) {
   const tabs = await readAllTabs(sheets, spreadsheetId);
   const out = [];
   for (const tab of tabs) {
     if (tab.idx.id == null) continue; // non-lead tab (no id header) — skip
+    const rank = tabRank(tab.title);
     for (const row of tab.rows) {
       if (!row || !s(row[tab.idx.id])) continue;
       if (isTestRow(row, tab.idx)) continue;
-      out.push(rowToLead(row, tab.idx, tab.header));
+      out.push({ lead: rowToLead(row, tab.idx, tab.header), rank });
     }
   }
   return out;
@@ -494,14 +517,14 @@ export async function getLeads(ctx) {
   const perSpreadsheet = await Promise.all(
     spreadsheetIds.map(async (spreadsheetId) => {
       try {
-        return await leadsFromSpreadsheet(sheets, spreadsheetId);
+        return await rankedLeadsFromSpreadsheet(sheets, spreadsheetId);
       } catch (err) {
         console.error(`metaLeadsSheet getLeads: spreadsheet ${spreadsheetId} failed:`, err?.message || err);
         return [];
       }
     })
   );
-  const leads = dedupeById(perSpreadsheet.flat());
+  const leads = dedupeByIdPreferNative(perSpreadsheet.flat());
   // Join the human notes from the side table (best-effort — no notes on failure).
   const notes = await fetchNotes(ctx, leads.map((l) => l.id));
   for (const l of leads) l.manual_notes = notes[l.id] || "";
@@ -529,11 +552,21 @@ export async function updateLead(ctx, id, b) {
     })
   );
 
+  // Locate EVERY tab holding this id, then pick the winner by tabRank (native beats
+  // the pull tab; ties → iteration order) — the SAME row getLeads surfaces — so an
+  // edit never lands on a shadow pull-tab row the dashboard isn't showing.
+  let target = null; // { tab, dataIdx, rank }
   for (const tab of tabGroups.flat()) {
     if (tab.idx.id == null) continue;
     const dataIdx = tab.rows.findIndex((row) => row && s(row[tab.idx.id]) === s(id));
     if (dataIdx === -1) continue;
+    const rank = tabRank(tab.title);
+    if (!target || rank < target.rank) target = { tab, dataIdx, rank };
+  }
+  if (!target) throw new DataError(404, "Lead não encontrado.");
 
+  {
+    const { tab, dataIdx } = target;
     const current = rowToLead(tab.rows[dataIdx], tab.idx, tab.header);
 
     // manual_notes → side table (independent of the Sheet, surfaced on failure).
@@ -656,8 +689,6 @@ export async function updateLead(ctx, id, b) {
 
     return { ...current, status, manual_notes: manualNotes, classification, budget, area, intention, phone, name, email };
   }
-
-  throw new DataError(404, "Lead não encontrado.");
 }
 
 // Not supported: the Meta sync owns these rows.

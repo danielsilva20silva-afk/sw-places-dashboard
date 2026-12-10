@@ -160,4 +160,25 @@ const ok = (name) => { n++; console.log("✓", name); };
   ok("header: new question columns appended, base order preserved");
 }
 
+// ── fix: the pull tab only gains genuinely-lost leads ──
+// handleMetaPull now seeds existingIds from the id column of EVERY tab (native form
+// tabs + the pull tab), so a lead already living in a native tab is never written
+// to the pull tab (no shadow row). buildPullRows enforces it via existingIds.
+{
+  const forms = [{ id: "f1", name: "Vale Formoso" }];
+  const built = await buildPullRows({
+    forms,
+    fetchFormLeads: () => Promise.resolve([
+      { id: "l:native", created_time: "2026-12-09T10:00:00+0000", field_data: [] }, // already in a native tab
+      { id: "l:lost", created_time: "2026-12-09T11:00:00+0000", field_data: [] },   // in no other tab → lost
+    ]),
+    existingIds: new Set(["l:native"]), // union of every tab's ids (handleMetaPull)
+    baseHeader: [],
+    cutoffMs: 0,
+  });
+  assert.equal(built.leadsNew, 1, "only the genuinely-lost lead is written");
+  assert.equal(built.rows[0][built.header.indexOf("id")], "l:lost", "the native-tab duplicate is skipped");
+  ok("all-tabs dedup: ids present in any other tab are skipped (pull tab holds only lost leads)");
+}
+
 console.log(`\nALL ${n} TESTS PASSED ✓`);
