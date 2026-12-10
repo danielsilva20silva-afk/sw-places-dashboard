@@ -26,7 +26,9 @@ import { assembleAdsInsights, metaDatePreset } from "./_adapters/adsInsights.js"
 // ── meta-pull: operations / cron setup (for Daniel) ──
 // A fallback that pulls leads directly from Meta's Leads Center into the dedicated
 // "AI CLAUDE PULL" tab of the master Sheet, so a broken Meta→Sheets integration
-// never silently loses a lead. It is NOT public — every call must send the header
+// never silently loses a lead. It writes a lead ONLY when that id is absent from
+// EVERY tab (native form tabs included), so the pull tab holds only genuinely-lost
+// leads and never shadows a native row. It is NOT public — every call must send the header
 //   x-pull-token: <META_PULL_SECRET>
 // (401 otherwise). The once-daily Vercel cron (see vercel.json) is only a backstop;
 // the REAL driver is an EXTERNAL scheduler hitting it every ~15 min:
@@ -407,7 +409,10 @@ const META_PAGE_ID = s(process.env.META_PAGE_ID).trim() || "111053964554949";
 const META_PULL_LOOKBACK_HOURS = Number(process.env.META_PULL_LOOKBACK_HOURS) || 72;
 // The single dedicated tab in the MASTER spreadsheet. Its row schema mirrors a
 // native Meta tab (STANDARD_COLS + per-form question columns) so metaLeadsSheet.js
-// reads it identically; cross-tab de-dupe is handled downstream by getLeads.
+// reads it identically. The puller skips any id already present in ANY tab, so a
+// lead never lands here AND in a native tab; if a duplicate ever arises, getLeads'
+// de-dupe and updateLead both prefer the native row (metaLeadsSheet tabRank). Keep
+// this title in sync with metaLeadsSheet PULL_TAB_TITLE.
 const PULL_TAB = "AI CLAUDE PULL";
 const PULL_BASE_COLS = [
   "id", "created_time", "ad_id", "ad_name", "adset_id", "adset_name",
@@ -1036,15 +1041,24 @@ async function handleMetaPull(req, res, supabase) {
     return res.status(200).json(summary);
   }
 
-  // 3) Ensure the dedicated tab exists; read its current header + ids (de-dupe).
-  let tabExists;
+  // 3) Enumerate ALL tabs of the master once. We collect the ids present in EVERY
+  //    tab — native Meta form tabs AND the pull tab — so the pull tab only ever
+  //    gains leads that exist NOWHERE else (a true safety net, never a shadow of a
+  //    native lead). We also capture the pull tab's own header (for schema growth),
+  //    and create the pull tab if it's missing.
+  let titles;
   try {
-    const meta = await sheets.spreadsheets.get({ spreadsheetId: masterId, fields: "sheets.properties(title)" });
-    tabExists = (meta.data.sheets || []).some((sh) => s(sh.properties?.title) === PULL_TAB);
+    const meta = await sheets.spreadsheets.get({ spreadsheetId: masterId, fields: "sheets.properties(title,index)" });
+    titles = (meta.data.sheets || [])
+      .slice()
+      .sort((a, b) => (a.properties?.index ?? 0) - (b.properties?.index ?? 0))
+      .map((sh) => s(sh.properties?.title))
+      .filter(Boolean);
   } catch (err) {
     summary.errors.push(`Não consegui ler o spreadsheet: ${s(err?.message) || err}`);
     return res.status(200).json(summary);
   }
+  const tabExists = titles.includes(PULL_TAB);
 
   let existingHeader = [];
   const existingIds = new Set();
@@ -1058,20 +1072,31 @@ async function handleMetaPull(req, res, supabase) {
       summary.errors.push(`Não consegui criar a tab "${PULL_TAB}": ${s(err?.message) || err}`);
       return res.status(200).json(summary);
     }
-  } else {
+  }
+
+  // Read every EXISTING tab's values in one batched call; union their id columns
+  // into existingIds, and grab the pull tab's header. (A just-created pull tab isn't
+  // in `titles`, so it contributes no ids — nothing to dedupe against yet.)
+  if (titles.length) {
     try {
-      const resp = await sheets.spreadsheets.values.get({ spreadsheetId: masterId, range: `${pullA1Tab(PULL_TAB)}!A1:AZ` });
-      const values = resp.data.values || [];
-      existingHeader = (values[0] || []).map((h) => s(h).trim());
-      const idCol = existingHeader.indexOf("id");
-      if (idCol >= 0) {
+      const resp = await sheets.spreadsheets.values.batchGet({
+        spreadsheetId: masterId,
+        ranges: titles.map((t) => `${pullA1Tab(t)}!A1:AZ`),
+      });
+      const valueRanges = resp.data.valueRanges || [];
+      titles.forEach((title, i) => {
+        const values = valueRanges[i]?.values || [];
+        const header = (values[0] || []).map((h) => s(h).trim());
+        if (title === PULL_TAB) existingHeader = header;
+        const idCol = header.indexOf("id");
+        if (idCol < 0) return; // non-lead tab (no id column) — contributes no ids
         for (const row of values.slice(1)) {
           const v = s(row[idCol]).trim();
           if (v) existingIds.add(v);
         }
-      }
+      });
     } catch (err) {
-      summary.errors.push(`Não consegui ler a tab "${PULL_TAB}": ${s(err?.message) || err}`);
+      summary.errors.push(`Não consegui ler as tabs do spreadsheet: ${s(err?.message) || err}`);
       return res.status(200).json(summary);
     }
   }

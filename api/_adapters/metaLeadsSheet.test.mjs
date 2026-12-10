@@ -3,7 +3,7 @@
 // mocked Sheets client, reproducing the production PATCH shapes. Run:
 //   node api/_adapters/metaLeadsSheet.test.mjs
 import assert from "node:assert/strict";
-import { updateLead } from "./metaLeadsSheet.js";
+import { updateLead, getLeads, tabRank, dedupeByIdPreferNative, PULL_TAB_TITLE } from "./metaLeadsSheet.js";
 
 let n = 0; const ok = (name) => { n++; console.log("✓", name); };
 
@@ -187,6 +187,111 @@ const EMAIL_LETTER = "F";
   assert.equal(wroteTo(writes, EMAIL_LETTER), "first@wins.pt", "writes to the first email-alias column (email)");
   assert.equal(wroteTo(writes, "K"), undefined, "the later 'mail' column is left untouched");
   ok("email write-back: first email-alias column in order wins");
+}
+
+// ──────────────────────────────────────────────────────────────────────────
+// Tab priority: a lead recovered into the "AI CLAUDE PULL" tab may ALSO exist in
+// its native Meta form tab (same id). The native tab must win for BOTH the read-
+// side de-dupe (getLeads) and the write-side locate (updateLead), so an edit is
+// read from, and written to, the SAME row — never shadowed by the pull tab.
+// ──────────────────────────────────────────────────────────────────────────
+
+// Multi-tab mock: tabs = [{ title, index?, header, rows }]. Serves readAllTabs
+// (spreadsheets.get → titles+index; values.batchGet → one valueRange per tab in
+// index order) and captures every values.update. supabase:null → notes skipped.
+function mockMultiTab(tabs) {
+  const writes = [];
+  const sorted = tabs.slice().sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
+  const sheets = {
+    spreadsheets: {
+      get: async () => ({ data: { sheets: sorted.map((t, i) => ({ properties: { title: t.title, index: t.index ?? i } })) } }),
+      values: {
+        batchGet: async () => ({ data: { valueRanges: sorted.map((t) => ({ values: [t.header, ...(t.rows || [])] })) } }),
+        update: async (args) => { writes.push({ range: args.range, value: args.requestBody.values[0][0] }); return { data: {} }; },
+      },
+    },
+  };
+  return { ctx: { sheets, spreadsheetIds: ["m"], supabase: null }, writes };
+}
+
+// A native Meta form tab (lead_status → col I) and the pull tab (PULL_BASE_COLS;
+// lead_status → col P), carrying the same id in both for the duplicate scenario.
+const NATIVE_HEADER = ["id", "created_time", "ad_name", "form_name", "campaign_name", "email", "full_name", "phone", "lead_status", "classification"];
+const PULL_HEADER = ["id", "created_time", "ad_id", "ad_name", "adset_id", "adset_name", "campaign_id", "campaign_name", "form_id", "form_name", "is_organic", "platform", "email", "full_name", "phone", "lead_status", "classification"];
+const nativeRow = (id, status, cls = "") => [id, "2026-10-01T10:00:00Z", "Ad", "Vale Formoso", "Camp", "a@b.com", "MARCIO", "+351900000000", status, cls];
+const pullRow = (id, status, cls = "") => [id, "2026-10-01T10:00:00Z", "", "Ad", "", "", "", "Camp", "f1", "Vale Formoso", "", "", "a@b.com", "MARCIO", "+351900000000", status, cls];
+const NATIVE_TAB = "VALE FORMOSO - MARCIO";
+
+// ── tabRank: native=0, pull=1 (case/space-insensitive) ──
+{
+  assert.equal(tabRank("Folha1"), 0, "native tab → rank 0");
+  assert.equal(tabRank(NATIVE_TAB), 0, "native form tab → rank 0");
+  assert.equal(tabRank(PULL_TAB_TITLE), 1, "pull tab → rank 1");
+  assert.equal(tabRank("ai claude pull"), 1, "pull-tab match is case-insensitive");
+  assert.equal(tabRank("AI  CLAUDE  PULL"), 1, "pull-tab match ignores spacing");
+  ok("tabRank: native=0, pull=1 (case/space-insensitive)");
+}
+
+// ── dedupeByIdPreferNative: native wins by rank (not order); ties keep first ──
+{
+  const nativeLead = { id: "l:1", status: "Closed" };
+  const pullLead = { id: "l:1", status: "New" };
+  // Pull listed FIRST (earlier in order) but higher rank → native still wins.
+  const a = dedupeByIdPreferNative([{ lead: pullLead, rank: 1 }, { lead: nativeLead, rank: 0 }]);
+  assert.equal(a.length, 1, "one row per id");
+  assert.equal(a[0].status, "Closed", "native (rank 0) wins even when listed after the pull row");
+  const b = dedupeByIdPreferNative([{ lead: nativeLead, rank: 0 }, { lead: pullLead, rank: 1 }]);
+  assert.equal(b[0].status, "Closed", "native wins when listed first too");
+  // Same rank → first seen kept.
+  const c = dedupeByIdPreferNative([{ lead: { id: "l:2", status: "X" }, rank: 0 }, { lead: { id: "l:2", status: "Y" }, rank: 0 }]);
+  assert.equal(c[0].status, "X", "ties keep the first seen");
+  // First-seen display order preserved across distinct ids.
+  const d = dedupeByIdPreferNative([{ lead: { id: "l:3", status: "A" }, rank: 0 }, { lead: nativeLead, rank: 0 }, { lead: pullLead, rank: 1 }]);
+  assert.deepEqual(d.map((l) => l.id), ["l:3", "l:1"], "first-seen display order kept");
+  ok("dedupeByIdPreferNative: native wins by rank, ties first-seen, order preserved");
+}
+
+// ── getLeads: a duplicated lead surfaces the NATIVE row even when the pull tab has
+//    the LOWER index (proves it's rank-based, not tab-order-based) ──
+{
+  const { ctx } = mockMultiTab([
+    { title: PULL_TAB_TITLE, index: 0, header: PULL_HEADER, rows: [pullRow("l:1", "CREATED")] },
+    { title: NATIVE_TAB, index: 1, header: NATIVE_HEADER, rows: [nativeRow("l:1", "Closed")] },
+  ]);
+  const leads = await getLeads(ctx);
+  assert.equal(leads.length, 1, "duplicate id collapses to one lead");
+  assert.equal(leads[0].id, "l:1");
+  assert.equal(leads[0].status, "Closed", "native row wins even though the pull tab has the lower index");
+  ok("getLeads: native row wins over the pull-tab shadow (rank beats tab order)");
+}
+
+// ── updateLead: a duplicated lead's edit lands on the NATIVE row, never the pull
+//    shadow — again with the pull tab at the lower index ──
+{
+  const { ctx, writes } = mockMultiTab([
+    { title: PULL_TAB_TITLE, index: 0, header: PULL_HEADER, rows: [pullRow("l:1", "CREATED")] },
+    { title: NATIVE_TAB, index: 1, header: NATIVE_HEADER, rows: [nativeRow("l:1", "New")] },
+  ]);
+  const res = await updateLead(ctx, "l:1", { status: "Lost" });
+  assert.ok(writes.length >= 1, "a status write happened");
+  assert.ok(writes.every((w) => w.range.includes(NATIVE_TAB)), "every write targets the native tab");
+  assert.ok(!writes.some((w) => w.range.includes(PULL_TAB_TITLE)), "the pull-tab shadow row is never written");
+  assert.equal(res.status, "Lost", "returned lead reflects the edit");
+  ok("updateLead: a duplicated lead's edit lands on the native row, not the pull shadow");
+}
+
+// ── updateLead: a pull-ONLY lead (genuinely lost, in no native tab) stays editable
+//    in the pull tab ──
+{
+  const { ctx, writes } = mockMultiTab([
+    { title: NATIVE_TAB, index: 0, header: NATIVE_HEADER, rows: [nativeRow("l:9", "New")] },
+    { title: PULL_TAB_TITLE, index: 1, header: PULL_HEADER, rows: [pullRow("l:5", "CREATED")] },
+  ]);
+  const res = await updateLead(ctx, "l:5", { status: "Viewing booked" });
+  assert.ok(writes.some((w) => w.range.includes(PULL_TAB_TITLE)), "the pull-only lead is written in the pull tab");
+  assert.ok(!writes.some((w) => w.range.includes(NATIVE_TAB)), "the unrelated native tab is untouched");
+  assert.equal(res.status, "Viewing booked");
+  ok("updateLead: a pull-only (genuinely lost) lead stays editable in the pull tab");
 }
 
 console.log(`\nALL ${n} TESTS PASSED ✓`);
