@@ -71,7 +71,7 @@ const ok = (name) => { n++; console.log("✓", name); };
   assert.equal(built.leadsSeen, 3, "all rows counted as seen");
   assert.equal(built.leadsNew, 1, "only L1 is new (L2 pre-existing, second L1 deduped)");
   assert.equal(built.rows.length, 1);
-  assert.equal(built.rows[0][built.header.indexOf("id")], "L1");
+  assert.equal(built.rows[0][built.header.indexOf("id")], "l:L1", "written id carries the native 'l:' prefix");
   assert.deepEqual(built.perForm, [{ form_name: "Form One", new: 1 }]);
   ok("dedup: skips tab-existing ids and within-run duplicates");
 }
@@ -92,7 +92,7 @@ const ok = (name) => { n++; console.log("✓", name); };
     cutoffMs: now - 72 * 3600 * 1000,
   });
   assert.equal(built.leadsNew, 1, "only the lead inside the 72h window is written");
-  assert.equal(built.rows[0][built.header.indexOf("id")], "new");
+  assert.equal(built.rows[0][built.header.indexOf("id")], "l:new");
   ok("lookback: leads older than the cutoff are skipped");
 }
 
@@ -179,6 +179,27 @@ const ok = (name) => { n++; console.log("✓", name); };
   assert.equal(built.leadsNew, 1, "only the genuinely-lost lead is written");
   assert.equal(built.rows[0][built.header.indexOf("id")], "l:lost", "the native-tab duplicate is skipped");
   ok("all-tabs dedup: ids present in any other tab are skipped (pull tab holds only lost leads)");
+}
+
+// ── id format: pull rows are written as l:<id> and de-dupe against native l: ids ──
+// The native Sheet tabs store Meta ids as "l:<n>"; the Graph API returns bare "<n>".
+// The puller now writes the "l:" form (so ownsId routes recovered leads) and de-dupes
+// with the prefix normalized away (so a bare id matches its native "l:" twin).
+{
+  const built = await buildPullRows({
+    forms: [{ id: "f1", name: "F" }],
+    fetchFormLeads: () => Promise.resolve([
+      { id: "123", created_time: "2026-12-09T10:00:00+0000", field_data: [] }, // bare Graph id, native twin exists
+      { id: "456", created_time: "2026-12-09T10:00:00+0000", field_data: [] }, // bare Graph id, genuinely new
+    ]),
+    existingIds: new Set(["l:123"]), // native twin present in the "l:" form
+    baseHeader: [],
+    cutoffMs: 0,
+  });
+  const idIdx = built.header.indexOf("id");
+  assert.equal(built.leadsNew, 1, "the lead whose native l: twin exists is skipped (bare vs l: normalized)");
+  assert.equal(built.rows[0][idIdx], "l:456", "the new lead is written in the native 'l:' form");
+  ok("id format: pull rows written as l:<id>; bare ids de-dupe against native l: ids");
 }
 
 console.log(`\nALL ${n} TESTS PASSED ✓`);

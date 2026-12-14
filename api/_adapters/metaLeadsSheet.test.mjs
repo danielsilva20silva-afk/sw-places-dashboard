@@ -294,4 +294,24 @@ const NATIVE_TAB = "VALE FORMOSO - MARCIO";
   ok("updateLead: a pull-only (genuinely lost) lead stays editable in the pull tab");
 }
 
+// ── id format: a BARE-id pull row de-dupes with its "l:" native twin; native wins
+//    for both read and write (regression for the recovered-leads bug, where the
+//    puller wrote bare Graph ids while native tabs use "l:<n>") ──
+{
+  const PLAIN = "1154810543794852", PREFIXED = "l:1154810543794852";
+  const { ctx, writes } = mockMultiTab([
+    { title: PULL_TAB_TITLE, index: 0, header: PULL_HEADER, rows: [pullRow(PLAIN, "CREATED")] },
+    { title: NATIVE_TAB, index: 1, header: NATIVE_HEADER, rows: [nativeRow(PREFIXED, "Closed")] },
+  ]);
+  const leads = await getLeads(ctx);
+  assert.equal(leads.length, 1, "a bare-id pull row collapses with its l: native twin");
+  assert.equal(leads[0].id, PREFIXED, "the surviving lead keeps the native l: id (ownsId routes it)");
+  assert.equal(leads[0].status, "Closed", "native status wins across id formats");
+  const res = await updateLead(ctx, PREFIXED, { status: "Lost" });
+  assert.ok(writes.every((w) => w.range.includes(NATIVE_TAB)), "the edit lands on the native tab");
+  assert.ok(!writes.some((w) => w.range.includes(PULL_TAB_TITLE)), "the bare-id pull row is never written");
+  assert.equal(res.status, "Lost");
+  ok("id format: bare pull id de-dupes with l: native twin; native wins for read + write");
+}
+
 console.log(`\nALL ${n} TESTS PASSED ✓`);
