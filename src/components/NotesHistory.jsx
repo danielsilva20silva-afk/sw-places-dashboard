@@ -34,7 +34,7 @@ function AttemptDots({ attempts, threshold }) {
   );
 }
 
-export default function NotesHistory({ value, onChange, busy, onNoAnswer, attemptsInfo, onNoteDeleted }) {
+export default function NotesHistory({ value, onChange, busy, onNoAnswer, onNoAnswerEmail, attemptsInfo, onNoteDeleted }) {
   const [draft, setDraft] = useState("");
   const [editingIndex, setEditingIndex] = useState(-1);
   const [editDraft, setEditDraft] = useState("");
@@ -111,6 +111,20 @@ export default function NotesHistory({ value, onChange, busy, onNoAnswer, attemp
             >
               {t("na_no_answer")}
             </button>
+            {onNoAnswerEmail && (
+              <button
+                type="button"
+                onClick={() => { if (!busy) onNoAnswerEmail(); }}
+                disabled={busy}
+                style={{
+                  background: "white", color: "#1D4ED8", border: "1px solid #BFDBFE",
+                  borderRadius: 10, padding: "7px 12px", fontSize: 12, fontWeight: 600,
+                  cursor: busy ? "not-allowed" : "pointer", opacity: busy ? 0.6 : 1,
+                }}
+              >
+                {t("na_no_answer_email")}
+              </button>
+            )}
             {attemptsInfo && <AttemptDots attempts={attemptsInfo.attempts || 0} threshold={attemptsInfo.threshold} />}
           </div>
         ) : (

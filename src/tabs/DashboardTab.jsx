@@ -21,7 +21,7 @@ import useIsMobile from "../useIsMobile";
 // NOTE: the separate ActionsCard was removed from the brandon dashboard in favor
 // of the single "Today" panel (DueTodayCard). The component file is kept for any
 // client that still wants it; swplaces never rendered it (actions flag off).
-export default function DashboardTab({ leads: allLeads, onOpenLead, onStatusChange, onViewAllLeads, calRefreshKey, onCalendarChanged, actionsView, dueList, onLogNoAnswer, onCompleteAction, calendarActionEvents }) {
+export default function DashboardTab({ leads: allLeads, onOpenLead, onStatusChange, onViewAllLeads, calRefreshKey, onCalendarChanged, actionsView, dueList, onLogNoAnswer, onLogNoAnswerEmail, onCompleteAction, calendarActionEvents }) {
   const isMobile = useIsMobile();
   const nextActionFor = (lead) => (actionsView ? (actionsView.get(String(lead.id))?.next || null) : null);
   // Hide contact-less "DM · ANA" entries (reel-flow / logged DMs) from the leads
@@ -60,7 +60,7 @@ export default function DashboardTab({ leads: allLeads, onOpenLead, onStatusChan
           (brandon only; gated on followupCadence). Replaces the old Actions card.
           Off clients render nothing (swplaces unaffected). */}
       {hasFeature("followupCadence") && (
-        <DueTodayCard items={dueList || []} onOpenLead={onOpenLead} onLogNoAnswer={onLogNoAnswer} onCompleteAction={onCompleteAction} />
+        <DueTodayCard items={dueList || []} onOpenLead={onOpenLead} onLogNoAnswer={onLogNoAnswer} onLogNoAnswerEmail={onLogNoAnswerEmail} onCompleteAction={onCompleteAction} />
       )}
 
       {/* Stats */}

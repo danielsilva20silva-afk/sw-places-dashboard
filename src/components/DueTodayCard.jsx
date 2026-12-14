@@ -26,7 +26,7 @@ function Dots({ attempts, threshold }) {
   );
 }
 
-function Row({ item, onOpenLead, onLogNoAnswer, onCompleteAction, isMobile }) {
+function Row({ item, onOpenLead, onLogNoAnswer, onLogNoAnswerEmail, onCompleteAction, isMobile }) {
   const { lead, fu } = item;
   const label = fu.isOverdue ? `${fu.daysOverdue}d ${t("fu_overdue_suffix")}` : t("fu_today");
   const noAnswer = !fu.overridden && lead.status === NO_ANSWER_STATUS; // gates the quick "No answer" button (no-answer only)
@@ -71,11 +71,20 @@ function Row({ item, onOpenLead, onLogNoAnswer, onCompleteAction, isMobile }) {
           {t("na_no_answer")}
         </button>
       )}
+      {noAnswer && onLogNoAnswerEmail && (
+        <button
+          type="button"
+          onClick={(e) => { e.stopPropagation(); onLogNoAnswerEmail(lead.id); }}
+          style={{ flexShrink: 0, background: "white", color: "#1D4ED8", border: "1px solid #BFDBFE", borderRadius: 8, fontWeight: 600, cursor: "pointer", whiteSpace: "nowrap", ...(isMobile ? { minHeight: 40, display: "inline-flex", alignItems: "center", padding: "0 14px", fontSize: 13 } : { padding: "4px 8px", fontSize: 11 }) }}
+        >
+          {t("na_no_answer_email")}
+        </button>
+      )}
     </div>
   );
 }
 
-export default function DueTodayCard({ items, onOpenLead, onLogNoAnswer, onCompleteAction }) {
+export default function DueTodayCard({ items, onOpenLead, onLogNoAnswer, onLogNoAnswerEmail, onCompleteAction }) {
   const list = items || [];
   const isMobile = useIsMobile();
   const [expanded, setExpanded] = useState(false); // collapsed on every load
@@ -102,7 +111,7 @@ export default function DueTodayCard({ items, onOpenLead, onLogNoAnswer, onCompl
         ) : (
           <>
             <div style={expanded ? { maxHeight: "60vh", overflowY: "auto" } : undefined}>
-              {shown.map((it) => <Row key={String(it.lead.id)} item={it} onOpenLead={onOpenLead} onLogNoAnswer={onLogNoAnswer} onCompleteAction={onCompleteAction} isMobile={isMobile} />)}
+              {shown.map((it) => <Row key={String(it.lead.id)} item={it} onOpenLead={onOpenLead} onLogNoAnswer={onLogNoAnswer} onLogNoAnswerEmail={onLogNoAnswerEmail} onCompleteAction={onCompleteAction} isMobile={isMobile} />)}
             </div>
             {hasMore && (
               <button

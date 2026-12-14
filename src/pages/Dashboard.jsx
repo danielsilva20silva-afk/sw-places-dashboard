@@ -5,7 +5,7 @@ import { t } from "../labels";
 import { eventTitle } from "../calendarUtils";
 import { relDate, buildMeetingPrefill } from "../utils";
 import { computeDedupe } from "../dedupe";
-import { computeFollowup, attemptStats, downgradeTarget, downgradeThreshold, ATTEMPT_TITLE, DOWNGRADE_TITLE, STATUS_CHANGE_TITLE, PREFILLED_NO_ANSWER_NOTE, NO_ANSWER_STATUS, isTerminalStatus, isContactAnchorStatus, statusChangeActionTitle, noAnswerStatusTransition } from "../followups";
+import { computeFollowup, attemptStats, downgradeTarget, downgradeThreshold, ATTEMPT_TITLE, ATTEMPT_TITLE_EMAIL, isAttemptTitle, DOWNGRADE_TITLE, STATUS_CHANGE_TITLE, PREFILLED_NO_ANSWER_NOTE, PREFILLED_NO_ANSWER_NOTE_EMAIL, NO_ANSWER_STATUS, isTerminalStatus, isContactAnchorStatus, statusChangeActionTitle, noAnswerStatusTransition } from "../followups";
 import { compareActions } from "../actions";
 import { appendNote } from "../notesFormat";
 import * as api from "../api";
@@ -426,7 +426,7 @@ export default function Dashboard({ onLogout }) {
   // Attempt + downgrade + status-change marker actions must NEVER get a calendar
   // event (the status-change action is also completed-at-creation, so createAction's
   // !a.done guard already skips it — this keeps the convention explicit).
-  const isSystemAction = (title) => title === ATTEMPT_TITLE || String(title || "").startsWith(DOWNGRADE_TITLE) || String(title || "").startsWith(STATUS_CHANGE_TITLE);
+  const isSystemAction = (title) => isAttemptTitle(title) || String(title || "").startsWith(DOWNGRADE_TITLE) || String(title || "").startsWith(STATUS_CHANGE_TITLE);
 
   const createAction = async (payload) => {
     try {
@@ -495,17 +495,23 @@ export default function Dashboard({ onLogout }) {
   // nothing new is stored.
   const leadIdsOf = (lead) => [String(lead.id), ...((lead.mergedSecondaries || []).map((s) => String(s.lead.id)))];
   const fmt = (tpl, vars) => Object.keys(vars).reduce((s, k) => s.replaceAll(`{${k}}`, vars[k]), tpl);
-  const logNoAnswer = async (leadId) => {
+  // Shared "No answer" one-click log for BOTH buttons (call / email). `kind` picks the
+  // attempt-action title + the prefilled journal note; everything else (status
+  // transition, counter, auto-downgrade) is identical. A call + an email on the same
+  // day count as ONE round — the engine de-dupes attempts by Lisbon day (attemptStats).
+  const logNoAnswerAttempt = async (leadId, kind = "call") => {
     const id = String(leadId);
     const lead = (dedupeOn && enrichedById && enrichedById.get(id)) || activeLeads.find(l => String(l.id) === id) || leads.find(l => String(l.id) === id);
     if (!lead) return { ok: false };
     const ids = leadIdsOf(lead);
+    const attemptTitle = kind === "email" ? ATTEMPT_TITLE_EMAIL : ATTEMPT_TITLE;
+    const attemptNote = kind === "email" ? PREFILLED_NO_ANSWER_NOTE_EMAIL : PREFILLED_NO_ANSWER_NOTE;
     // 1. prefilled note (persisted via the normal PATCH flow). If the lead is still
     // "New", this click IS the first contact attempt → transition it to the no-answer
     // status in the SAME patch (atomic; avoids a racing second write). Any other
     // status is left unchanged. The no-answer status is not a contact anchor, so this
     // never logs a status-change action.
-    const notesWithAttempt = appendNote(lead.manual_notes || "", PREFILLED_NO_ANSWER_NOTE);
+    const notesWithAttempt = appendNote(lead.manual_notes || "", attemptNote);
     const transition = noAnswerStatusTransition(lead.status, { newStatus: statusRoles.new, noAnswerStatus: NO_ANSWER_STATUS });
     const leadPatch = { manual_notes: notesWithAttempt };
     if (transition) leadPatch.status = transition;
@@ -513,7 +519,7 @@ export default function Dashboard({ onLogout }) {
     // 2. completed attempt-action (create, then mark done).
     let acts = actions.filter(a => ids.includes(String(a.lead_id)));
     try {
-      const created = await api.createAction({ lead_id: id, title: ATTEMPT_TITLE, due_at: new Date().toISOString(), description: "" });
+      const created = await api.createAction({ lead_id: id, title: attemptTitle, due_at: new Date().toISOString(), description: "" });
       const done = await api.updateAction(created.id, { done: true });
       setActions(xs => [...xs, done]);
       acts = [...acts, done];
@@ -545,6 +551,9 @@ export default function Dashboard({ onLogout }) {
     }
     return { ok: true };
   };
+  // Two buttons, one counter: 📞 call and ✉️ email (same-day = one round).
+  const logNoAnswer = (leadId) => logNoAnswerAttempt(leadId, "call");
+  const logNoAnswerEmail = (leadId) => logNoAnswerAttempt(leadId, "email");
   // Undo the last auto-downgrade: restore classification + the pre-downgrade notes
   // (removes the downgrade note; the attempt + its note stay).
   const undoDowngrade = async () => {
@@ -565,7 +574,7 @@ export default function Dashboard({ onLogout }) {
     const ids = leadIdsOf(lead);
     const m = /^(\d{2})\/(\d{2})\/(\d{4}) (\d{2}):(\d{2})$/.exec(noteStamp || "");
     const noteMs = m ? Date.UTC(+m[3], +m[2] - 1, +m[1], +m[4], +m[5]) : Date.now();
-    const attempts = actions.filter(a => a && a.done && (a.title || "") === ATTEMPT_TITLE && ids.includes(String(a.lead_id)));
+    const attempts = actions.filter(a => a && a.done && isAttemptTitle(a.title) && ids.includes(String(a.lead_id)));
     if (!attempts.length) return;
     let best = null, bestDiff = Infinity;
     for (const a of attempts) {
@@ -832,6 +841,7 @@ export default function Dashboard({ onLogout }) {
                 actionsView={actionsView}
                 dueList={dueList}
                 onLogNoAnswer={logNoAnswer}
+                onLogNoAnswerEmail={logNoAnswerEmail}
                 onCompleteAction={completeAction}
                 calendarActionEvents={calendarActionEvents}
               />
@@ -880,6 +890,7 @@ export default function Dashboard({ onLogout }) {
             onUnmerge={unmergeLink}
             followup={followupCadenceOn && followupsView ? (followupsView.get(id) || null) : null}
             onLogNoAnswer={followupCadenceOn ? logNoAnswer : undefined}
+            onLogNoAnswerEmail={followupCadenceOn ? logNoAnswerEmail : undefined}
             onDeleteAttempt={followupCadenceOn ? deleteAttemptForNote : undefined}
             leadActions={actionsOn && actionsView ? (actionsView.get(id)?.pending || []) : []}
             contactLog={followupCadenceOn && actionsView ? (actionsView.get(id)?.contactLog || []) : []}

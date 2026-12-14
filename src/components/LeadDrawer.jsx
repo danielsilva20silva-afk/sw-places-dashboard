@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { STATUSES, STATUS_CONFIG, CLASSIFICATION_CONFIG, calendarTriggerStatus, statusRoles } from "../constants";
 import { branding, hasFeature } from "../config";
 import { suggestClassification } from "../suggestClassification";
-import { PREFILLED_NO_ANSWER_NOTE, noAnswerChipVisible, attemptDotsInfo } from "../followups";
+import { isNoAnswerNote, noAnswerChipVisible, attemptDotsInfo } from "../followups";
 import { t } from "../labels";
 import { leadWhen, relDate, isValidEmail, isValidPhone, cleanField, waNumber, emailHref, emailOpensNewTab, sourceCampaignLabel } from "../utils";
 import { appendNote } from "../notesFormat";
@@ -30,7 +30,7 @@ const fieldInput = {
 };
 const fieldLabel = { fontSize: 10, color: "#888", textTransform: "uppercase", letterSpacing: "0.5px", margin: "0 0 5px" };
 
-export default function LeadDrawer({ lead, onClose, onUpdate, onDelete, onRequestMeeting, candidates, onMerge, onUnmerge, followup, onLogNoAnswer, onDeleteAttempt, leadActions, contactLog, onActionCreate, onActionEdit, onActionComplete, onActionDelete, archiveEnabled, isArchived, onArchive, onUnarchive }) {
+export default function LeadDrawer({ lead, onClose, onUpdate, onDelete, onRequestMeeting, candidates, onMerge, onUnmerge, followup, onLogNoAnswer, onLogNoAnswerEmail, onDeleteAttempt, leadActions, contactLog, onActionCreate, onActionEdit, onActionComplete, onActionDelete, archiveEnabled, isArchived, onArchive, onUnarchive }) {
   const [name, setName] = useState(lead.name || "");
   const [email, setEmail] = useState(lead.email || "");
   const [phone, setPhone] = useState(lead.phone || "");
@@ -231,6 +231,10 @@ export default function LeadDrawer({ lead, onClose, onUpdate, onDelete, onReques
   // local `status`, so it reacts if the status changes while the drawer is open.
   const onNoAnswerChip = (onLogNoAnswer && noAnswerChipVisible(followupCadenceOn, status))
     ? () => onLogNoAnswer(lead.id) : undefined;
+  // Parallel ✉️ email no-answer chip (same visibility gate). call + email on one day
+  // count as a single round (the engine de-dupes by day) — see src/followups.js.
+  const onNoAnswerEmailChip = (onLogNoAnswerEmail && noAnswerChipVisible(followupCadenceOn, status))
+    ? () => onLogNoAnswerEmail(lead.id) : undefined;
   // Attempt dots: no-answer leads keep the threshold-capped "n / M" dots; any other
   // non-terminal lead with logged attempts shows the raw count (threshold null). Uses
   // the live-synced local `status` so it reacts to status changes while open.
@@ -238,7 +242,11 @@ export default function LeadDrawer({ lead, onClose, onUpdate, onDelete, onReques
   const followupCadenceText = (fu) => {
     if (!fu) return "";
     if (fu.overridden) return t("fu_from_action");
-    if (fu.reason === "classify") return t("fu_classify_within");
+    // Untagged (classify) leads now have a weekly cadence too — show it, still
+    // flagged to classify. Classified leads show "{class} · every {n} days".
+    if (fu.reason === "classify") return fu.cadenceDays
+      ? `${t("fu_classify")} · ${t("fu_every")} ${fu.cadenceDays} ${t("fu_days")}`
+      : t("fu_classify_within");
     if (fu.cadenceDays) return `${fu.classification} · ${t("fu_every")} ${fu.cadenceDays} ${t("fu_days")}`;
     return "";
   };
@@ -521,6 +529,7 @@ export default function LeadDrawer({ lead, onClose, onUpdate, onDelete, onReques
               onAppend={appendNoteToPrimary}
               busy={save === "saving"}
               onNoAnswer={onNoAnswerChip}
+              onNoAnswerEmail={onNoAnswerEmailChip}
               attemptsInfo={noAnswerAttemptsInfo}
             />
           ) : (
@@ -529,8 +538,9 @@ export default function LeadDrawer({ lead, onClose, onUpdate, onDelete, onReques
               onChange={commitNotes}
               busy={save === "saving"}
               onNoAnswer={onNoAnswerChip}
+              onNoAnswerEmail={onNoAnswerEmailChip}
               attemptsInfo={noAnswerAttemptsInfo}
-              onNoteDeleted={followupCadenceOn && onDeleteAttempt ? (entry) => { if (entry && entry.dated && entry.text === PREFILLED_NO_ANSWER_NOTE) onDeleteAttempt(lead.id, entry.stamp); } : undefined}
+              onNoteDeleted={followupCadenceOn && onDeleteAttempt ? (entry) => { if (entry && entry.dated && isNoAnswerNote(entry.text)) onDeleteAttempt(lead.id, entry.stamp); } : undefined}
             />
           )}
           {sourceOk && (

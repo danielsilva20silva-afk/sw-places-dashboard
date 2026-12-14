@@ -9,11 +9,15 @@
 import { compareActions } from "./actions.js";
 
 const DAY = 86400000;
-// Normal cadence (days) by classification; the retry chain used while a lead is
-// "Contacted — no answer" is longer (give the lead room between call attempts).
-const CADENCE_DAYS = { A: 7, B: 28, C: 75 };
-export const RETRY_DAYS = { A: 7, B: 30, C: 180 };
-const UNCLASSIFIED_HOURS = 48;
+// Cadence (days) by classification, applied UNIFORMLY to every status (there is no
+// separate no-answer retry chain): A weekly, B monthly, C every 6 months.
+const CADENCE_DAYS = { A: 7, B: 30, C: 180 };
+// Untagged (no classification yet): chased once a week, like A.
+const UNCLASSIFIED_DAYS = 7;
+// NOTE (spec, deferred): C leads should also receive a newsletter every ~3 months.
+// That is intentionally NOT automated here — the call cadence above is the only
+// thing the engine schedules. Newsletter sends remain a manual/out-of-band step
+// until we wire up a dedicated channel.
 // Terminal statuses (brandon): never due, and the "No answer" chip is hidden on
 // them (you don't log call attempts on a Closed/Lost lead). Single source of truth.
 export const TERMINAL_STATUSES = ["Closed", "Lost"];
@@ -24,18 +28,32 @@ const DEFAULT_TERMINAL = TERMINAL_STATUSES;
 // via opts.noAnswerStatus for tests.
 export const NO_ANSWER_STATUS = "Contacted — no answer";
 
-// Conventions for the "No answer" one-click log: a completed action with this exact
-// title is an ATTEMPT (structured counter source); a notes-history entry with this
-// exact text is the prefilled no-answer note (NOT a "real contact"). The counter is
-// derived from attempt ACTIONS, never from note text.
-export const ATTEMPT_TITLE = "📞 No-answer attempt";
+// Conventions for the "No answer" one-click logs. There are TWO buttons — call and
+// email — and each logs BOTH a completed attempt-ACTION (the structured counter
+// source) AND a prefilled journal note. A "round" is one DAY on which we tried to
+// reach the lead: a call + an email the same day (or several calls) count as ONE
+// round, not several (see attemptStats). The counter reads attempt ACTIONS, never
+// note text. ATTEMPT_TITLE / PREFILLED_NO_ANSWER_NOTE keep their exact strings so
+// history logged before the email button still counts.
+export const ATTEMPT_TITLE = "📞 No-answer attempt";       // call attempt
+export const ATTEMPT_TITLE_EMAIL = "✉️ No-answer attempt";  // email attempt
+export function isAttemptTitle(title) {
+  const t = String(title || "");
+  return t === ATTEMPT_TITLE || t === ATTEMPT_TITLE_EMAIL;
+}
+// Prefilled journal notes paired with each attempt. BOTH are "no-answer" notes:
+// neither counts as a real contact, so neither resets the round counter (the anchor
+// logic in attemptStats skips them).
 export const PREFILLED_NO_ANSWER_NOTE = "Tried calling, no answer";
+export const PREFILLED_NO_ANSWER_NOTE_EMAIL = "Tried emailing, no answer";
+const NO_ANSWER_NOTES = new Set([PREFILLED_NO_ANSWER_NOTE, PREFILLED_NO_ANSWER_NOTE_EMAIL]);
+export function isNoAnswerNote(text) { return NO_ANSWER_NOTES.has(String(text || "")); }
 // A completed action with this title (prefix) is the STRUCTURED downgrade marker
 // that anchors the attempts counter — independent of the human-readable journal
 // note (which stays, but the counter never reads note text for the anchor).
 export const DOWNGRADE_TITLE = "⤵️ Auto-downgrade";
 
-// Auto-downgrade: on the 4th no-answer attempt since the last real contact, ANY
+// Auto-downgrade: on the 4th no-answer ROUND since the last real contact, ANY
 // non-terminal lead goes DIRECTLY to classification C — whether it was A, B or
 // unclassified (the "" key). C is terminal for the chain (no further downgrade), so
 // it maps to nothing. Normalise null/undefined classification to "" so an
@@ -169,11 +187,12 @@ function keyCmp(a, b) {
   return String(a.id).localeCompare(String(b.id));
 }
 
-// Attempts since the last REAL contact, anchored on STRUCTURED markers (never note
-// text). The anchor is the latest of: a manual notes entry that is NOT the
-// prefilled no-answer note; a completed action that is NOT an attempt (a normal
-// completed action, OR the structured downgrade action). Attempts = completed
-// attempt-actions ordered strictly after that anchor.
+// Rounds since the last REAL contact, anchored on STRUCTURED markers (never note
+// text). The anchor is the latest of: a manual notes entry that is NOT a prefilled
+// no-answer note (call OR email); a completed action that is NOT an attempt (a
+// normal completed action, OR the structured downgrade action). A ROUND is one
+// Lisbon day with ≥1 attempt-action (call or email) ordered strictly after that
+// anchor — so a call + an email the same day count once.
 //
 // The downgrade NOTE is journal-only: the downgrade ACTION shares its minute but
 // carries an id and (seconds-precision) timestamp, so it always dominates the
@@ -183,7 +202,7 @@ export function attemptStats(lead, actions = [], cls = (lead && lead.classificat
   let anchor = { ms: -Infinity, id: "" };
   const bump = (k) => { if (keyCmp(k, anchor) > 0) anchor = k; };
   for (const e of datedNoteEntries(lead && lead.manual_notes)) {
-    if (e.text && e.text !== PREFILLED_NO_ANSWER_NOTE) bump({ ms: e.ms, id: "" });
+    if (e.text && !isNoAnswerNote(e.text)) bump({ ms: e.ms, id: "" });
   }
   const attempts = [];
   for (const a of list) {
@@ -191,13 +210,16 @@ export function attemptStats(lead, actions = [], cls = (lead && lead.classificat
     const ms = toMs(a.done_at) ?? toMs(a.created_at);
     if (ms == null) continue;
     const key = { ms, id: String(a.id ?? "") };
-    if ((a.title || "") === ATTEMPT_TITLE) attempts.push(key);
+    if (isAttemptTitle(a.title)) attempts.push(key);
     else bump(key); // completed non-attempt action (incl the downgrade action) = anchor
   }
-  const count = attempts.filter((k) => keyCmp(k, anchor) > 0).length;
-  // Threshold is 4 for A, B and unclassified (all downgrade to C on the 4th attempt),
+  // Count ROUNDS = distinct Lisbon days with an attempt strictly after the anchor,
+  // so call + email (or several attempts) on one day collapse to a single round.
+  const days = new Set();
+  for (const k of attempts) if (keyCmp(k, anchor) > 0) days.add(lisbonDayIndex(k.ms));
+  // Threshold is 4 for A, B and unclassified (all downgrade to C on the 4th round),
   // and null for C (terminal for the chain → no cap).
-  return { attempts: count, threshold: DOWNGRADE_THRESHOLD[cls || ""] || null };
+  return { attempts: days.size, threshold: DOWNGRADE_THRESHOLD[cls || ""] || null };
 }
 
 // computeFollowup(lead, actions, opts?) → { lastContacted, nextFollowUp, isOverdue,
@@ -207,13 +229,12 @@ export function attemptStats(lead, actions = [], cls = (lead && lead.classificat
 export function computeFollowup(lead, actions = [], opts = {}) {
   const now = opts.now != null ? opts.now : Date.now();
   const terminal = new Set(opts.terminalStatuses || DEFAULT_TERMINAL);
-  const noAnswerStatus = opts.noAnswerStatus != null ? opts.noAnswerStatus : NO_ANSWER_STATUS;
   const list = Array.isArray(actions) ? actions : [];
   const cls = (lead && lead.classification) || "";
   const classified = cls === "A" || cls === "B" || cls === "C";
-  // Status-aware cadence: the no-answer retry chain is longer than the normal one.
-  const noAnswer = !!lead && lead.status === noAnswerStatus;
-  const cadenceDays = classified ? (noAnswer ? RETRY_DAYS[cls] : CADENCE_DAYS[cls]) : null;
+  // One cadence per tag, applied to every status (no separate no-answer retry chain);
+  // untagged leads are chased weekly too.
+  const cadenceDays = classified ? CADENCE_DAYS[cls] : UNCLASSIFIED_DAYS;
   const stats = attemptStats(lead, list, cls);
 
   // lastContacted = latest of note timestamps and completed-action timestamps.
@@ -244,7 +265,9 @@ export function computeFollowup(lead, actions = [], opts = {}) {
     nextFollowUp = baseline + cadenceDays * DAY;
     reason = "cadence";
   } else {
-    nextFollowUp = baseline + UNCLASSIFIED_HOURS * 3600000;
+    // Untagged: chased weekly (UNCLASSIFIED_DAYS), but still flagged for tagging —
+    // reason stays "classify" so the UI keeps nudging a classification.
+    nextFollowUp = baseline + UNCLASSIFIED_DAYS * DAY;
     reason = "classify";
   }
 

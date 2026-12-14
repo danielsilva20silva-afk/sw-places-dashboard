@@ -43,7 +43,7 @@ function AttemptDots({ attempts, threshold }) {
   );
 }
 
-export default function MergedNotes({ primaryNotes, secondaries, onAppend, busy, onNoAnswer, attemptsInfo }) {
+export default function MergedNotes({ primaryNotes, secondaries, onAppend, busy, onNoAnswer, onNoAnswerEmail, attemptsInfo }) {
   const [draft, setDraft] = useState("");
 
   const entries = useMemo(() => {
@@ -106,6 +106,20 @@ export default function MergedNotes({ primaryNotes, secondaries, onAppend, busy,
             >
               {t("na_no_answer")}
             </button>
+            {onNoAnswerEmail && (
+              <button
+                type="button"
+                onClick={() => { if (!busy) onNoAnswerEmail(); }}
+                disabled={busy}
+                style={{
+                  background: "white", color: "#1D4ED8", border: "1px solid #BFDBFE",
+                  borderRadius: 10, padding: "7px 12px", fontSize: 12, fontWeight: 600,
+                  cursor: busy ? "not-allowed" : "pointer", opacity: busy ? 0.6 : 1,
+                }}
+              >
+                {t("na_no_answer_email")}
+              </button>
+            )}
             {attemptsInfo && <AttemptDots attempts={attemptsInfo.attempts || 0} threshold={attemptsInfo.threshold} />}
           </div>
         ) : (
