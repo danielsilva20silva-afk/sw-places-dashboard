@@ -1,6 +1,6 @@
 // Unit tests for the follow-up cadence engine. Run: node src/followups.test.mjs
 import assert from "node:assert/strict";
-import { computeFollowup, attemptStats, downgradeTarget, downgradeThreshold, ATTEMPT_TITLE, DOWNGRADE_TITLE, STATUS_CHANGE_TITLE, PREFILLED_NO_ANSWER_NOTE, NO_ANSWER_STATUS, CONTACT_ANCHOR_STATUSES, isContactAnchorStatus, statusChangeActionTitle, noAnswerChipVisible, noAnswerStatusTransition, TERMINAL_STATUSES, isTerminalStatus, attemptDotsInfo } from "./followups.js";
+import { computeFollowup, attemptStats, downgradeTarget, downgradeThreshold, ATTEMPT_TITLE, ATTEMPT_TITLE_EMAIL, isAttemptTitle, DOWNGRADE_TITLE, STATUS_CHANGE_TITLE, PREFILLED_NO_ANSWER_NOTE, PREFILLED_NO_ANSWER_NOTE_EMAIL, isNoAnswerNote, NO_ANSWER_STATUS, CONTACT_ANCHOR_STATUSES, isContactAnchorStatus, statusChangeActionTitle, noAnswerChipVisible, noAnswerStatusTransition, TERMINAL_STATUSES, isTerminalStatus, attemptDotsInfo } from "./followups.js";
 import { compareActions } from "./actions.js";
 
 const DAY = 86400000;
@@ -28,34 +28,36 @@ let n = 0; const ok = (name) => { n++; console.log("✓", name); };
   assert.equal(fu.isOverdue, false);
   ok("A cadence due today from completed action (7d)");
 }
-// B: 28 days. Contacted 10 days ago → not due yet.
+// B: 30 days (monthly). Contacted 10 days ago → not due yet.
 {
   const fu = computeFollowup({ classification: "B", manual_notes: "", created_at: daysAgo(100) }, [{ done: true, done_at: daysAgo(10) }], opts);
   assert.equal(fu.isOverdue, false);
   assert.equal(fu.isDueToday, false);
-  assert.equal(fu.cadenceDays, 28);
-  ok("B cadence not yet due");
+  assert.equal(fu.cadenceDays, 30);
+  ok("B cadence not yet due (30d)");
 }
-// C: 75 days. Contacted 80 days ago → overdue by 5.
+// C: 180 days (6 months). Contacted 185 days ago → overdue by 5.
 {
-  const fu = computeFollowup({ classification: "C", manual_notes: "", created_at: daysAgo(200) }, [{ done: true, done_at: daysAgo(80) }], opts);
+  const fu = computeFollowup({ classification: "C", manual_notes: "", created_at: daysAgo(400) }, [{ done: true, done_at: daysAgo(185) }], opts);
+  assert.equal(fu.cadenceDays, 180);
   assert.equal(fu.isOverdue, true);
   assert.equal(fu.daysOverdue, 5);
-  ok("C cadence overdue by 5 days");
+  ok("C cadence overdue by 5 days (180d)");
 }
-// Unclassified: 48h from creation. Created 3 days ago, no contact → overdue "classify".
+// Unclassified: weekly (7d). Created 10 days ago, no contact → overdue "classify".
 {
-  const fu = computeFollowup({ classification: "", created_at: daysAgo(3), manual_notes: "" }, [], opts);
+  const fu = computeFollowup({ classification: "", created_at: daysAgo(10), manual_notes: "" }, [], opts);
   assert.equal(fu.reason, "classify");
+  assert.equal(fu.cadenceDays, 7, "untagged leads are chased weekly");
   assert.equal(fu.isOverdue, true);
-  ok("unclassified 48h overdue → classify");
+  ok("unclassified weekly overdue → classify");
 }
-// Unclassified created ~today → not yet due (within 48h).
+// Unclassified contacted 3 days ago → not yet due (within the 7d week).
 {
-  const fu = computeFollowup({ classification: "", created_at: new Date(NOW - 3600000).toISOString(), manual_notes: "" }, [], opts);
+  const fu = computeFollowup({ classification: "", created_at: daysAgo(30), manual_notes: "" }, [{ done: true, done_at: daysAgo(3) }], opts);
   assert.equal(fu.reason, "classify");
   assert.equal(fu.isOverdue, false);
-  ok("unclassified within 48h not overdue");
+  ok("unclassified within the week not overdue");
 }
 // Pending action override: A would be overdue, but a pending action due in 3 days wins.
 {
@@ -128,25 +130,25 @@ const OCT25 = utc(2026, 10, 25);
   ok("reset floor: A baseline lifted to reset (overdue by 5)");
 }
 {
-  // B (28) from reset → Oct13 + 28 = Nov10 → not due on Oct25.
+  // B (30) from reset → Oct13 + 30 = Nov12 → not due on Oct25.
   const fu = computeFollowup({ classification: "B", created_at: "2026-01-01T00:00:00Z", manual_notes: "" }, [], ropts(OCT25));
   assert.equal(fu.isOverdue, false);
   assert.equal(fu.isDueToday, false);
   ok("reset floor: B from reset not yet due");
 }
 {
-  // Unclassified older than reset → 48h from reset (Oct15), overdue on Oct25.
+  // Unclassified older than reset → 7d from reset (Oct20), overdue on Oct25.
   const fu = computeFollowup({ classification: "", created_at: "2026-05-01T09:00:00Z", manual_notes: "" }, [], ropts(OCT25));
   assert.equal(fu.reason, "classify");
   assert.equal(fu.isOverdue, true);
-  ok("reset floor: unclassified 48h from reset (overdue)");
+  ok("reset floor: unclassified 7d from reset (overdue)");
 }
 {
-  // Unclassified, now = Oct14 (reset+1, within the 48h) → not yet due.
+  // Unclassified, now = Oct14 (reset+1, within the week) → not yet due.
   const fu = computeFollowup({ classification: "", created_at: "2026-05-01T09:00:00Z", manual_notes: "" }, [], ropts(utc(2026, 10, 14)));
   assert.equal(fu.isOverdue, false);
   assert.equal(fu.isDueToday, false);
-  ok("reset floor: unclassified within 48h of reset not overdue");
+  ok("reset floor: unclassified within the week of reset not overdue");
 }
 {
   // Created AFTER reset → uses its OWN creation (Oct20), not the reset. A+7 = Oct27 → not due on Oct25.
@@ -209,27 +211,28 @@ const OCT25 = utc(2026, 10, 25);
   ok("nextAction = winning pending action via shared comparator");
 }
 
-// ── Status-aware cadence (no-answer retry chain) ──
+// ── Uniform cadence per tag across ALL statuses (no separate no-answer chain) ──
 {
-  // B, contacted 29 days ago. Normal B=28 → overdue; no-answer retry B=30 → not yet.
-  const lead = { classification: "B", status: NO_ANSWER_STATUS, manual_notes: "", created_at: daysAgo(200) };
-  const fu = computeFollowup(lead, [{ done: true, done_at: daysAgo(29) }], opts);
-  assert.equal(fu.cadenceDays, 30, "no-answer B uses the 30-day retry cadence");
-  assert.equal(fu.isOverdue, false, "29 days < 30-day retry → not yet due");
-  // Same lead WITHOUT the no-answer status → normal B=28 → overdue.
-  const fuNormal = computeFollowup({ ...lead, status: "Contacted — answered" }, [{ done: true, done_at: daysAgo(29) }], opts);
-  assert.equal(fuNormal.cadenceDays, 28);
-  assert.equal(fuNormal.isOverdue, true);
-  ok("status-aware cadence: no-answer B=30 vs normal B=28");
+  // B = 30 days whether or not the lead is in the no-answer status.
+  const base = { classification: "B", manual_notes: "", created_at: daysAgo(200) };
+  const noAns = computeFollowup({ ...base, status: NO_ANSWER_STATUS }, [{ done: true, done_at: daysAgo(29) }], opts);
+  const answered = computeFollowup({ ...base, status: "Contacted — answered" }, [{ done: true, done_at: daysAgo(29) }], opts);
+  assert.equal(noAns.cadenceDays, 30, "no-answer B = 30d");
+  assert.equal(answered.cadenceDays, 30, "answered B = 30d — same cadence regardless of status");
+  assert.equal(noAns.isOverdue, false, "29 < 30 → not yet due");
+  assert.equal(answered.isOverdue, false);
+  ok("uniform cadence: B = 30 days on every status");
 }
 {
-  // A no-answer retry = 7 (same as normal A=7); C no-answer = 180 vs normal 75.
+  // A = 7, C = 180, untagged = 7 — same on the no-answer status as anywhere.
   const a = computeFollowup({ classification: "A", status: NO_ANSWER_STATUS, manual_notes: "", created_at: daysAgo(30) }, [{ done: true, done_at: daysAgo(6) }], opts);
   assert.equal(a.cadenceDays, 7);
   const c = computeFollowup({ classification: "C", status: NO_ANSWER_STATUS, manual_notes: "", created_at: daysAgo(400) }, [{ done: true, done_at: daysAgo(100) }], opts);
   assert.equal(c.cadenceDays, 180);
-  assert.equal(c.isOverdue, false, "100 days < 180-day no-answer retry");
-  ok("status-aware cadence: A=7, C=180 on no-answer");
+  assert.equal(c.isOverdue, false, "100 < 180 → not yet due");
+  const u = computeFollowup({ classification: "", status: NO_ANSWER_STATUS, manual_notes: "", created_at: daysAgo(3) }, [], opts);
+  assert.equal(u.cadenceDays, 7, "untagged = 7d on every status");
+  ok("uniform cadence: A=7, C=180, untagged=7 on every status");
 }
 
 // ── Attempt counting ──
@@ -275,6 +278,36 @@ const attempt = (ms) => ({ done: true, title: ATTEMPT_TITLE, done_at: new Date(m
   assert.equal(fu.attempts, 3);
   assert.equal(fu.attemptThreshold, 4);
   ok("downgrade target/threshold → C at 4 for A/B/unclassified; C terminal");
+}
+
+// ── Rounds: a round is one Lisbon day; call + email the same day count once ──
+const attAt = (ms, title = ATTEMPT_TITLE, id) => ({ done: true, title, done_at: new Date(ms).toISOString(), id });
+{
+  const lead = { classification: "A", status: NO_ANSWER_STATUS, manual_notes: "" };
+  // Call + email on the SAME day → 1 round, not 2.
+  const sameDay = [attAt(Date.UTC(2026, 9, 2, 9), ATTEMPT_TITLE), attAt(Date.UTC(2026, 9, 2, 15), ATTEMPT_TITLE_EMAIL)];
+  assert.equal(attemptStats(lead, sameDay).attempts, 1, "call + email same day = one round");
+  // Two distinct days → 2 rounds.
+  const twoDays = [attAt(Date.UTC(2026, 9, 2, 9), ATTEMPT_TITLE), attAt(Date.UTC(2026, 9, 3, 9), ATTEMPT_TITLE_EMAIL)];
+  assert.equal(attemptStats(lead, twoDays).attempts, 2, "attempts on two days = two rounds");
+  // Several same-day attempts + one on another day → 2 rounds.
+  const mixed = [attAt(Date.UTC(2026, 9, 2, 8)), attAt(Date.UTC(2026, 9, 2, 12)), attAt(Date.UTC(2026, 9, 2, 18)), attAt(Date.UTC(2026, 9, 5, 10), ATTEMPT_TITLE_EMAIL)];
+  assert.equal(attemptStats(lead, mixed).attempts, 2, "same-day attempts collapse to one round per day");
+  ok("rounds: same-day call + email count once; distinct days count separately");
+}
+{
+  // Email attempt is recognised; the email no-answer note does NOT reset the chain.
+  assert.equal(isAttemptTitle(ATTEMPT_TITLE_EMAIL), true);
+  assert.equal(isAttemptTitle(ATTEMPT_TITLE), true);
+  assert.equal(isAttemptTitle("Call back"), false);
+  assert.equal(isNoAnswerNote(PREFILLED_NO_ANSWER_NOTE_EMAIL), true);
+  assert.equal(isNoAnswerNote(PREFILLED_NO_ANSWER_NOTE), true);
+  assert.equal(isNoAnswerNote("Spoke to the client"), false);
+  const notes = `[01/10/2026 09:00] Spoke to agent\n[02/10/2026 10:00] ${PREFILLED_NO_ANSWER_NOTE_EMAIL}`;
+  const lead = { classification: "A", status: NO_ANSWER_STATUS, manual_notes: notes };
+  const acts = [attAt(Date.UTC(2026, 9, 2, 10), ATTEMPT_TITLE_EMAIL), attAt(Date.UTC(2026, 9, 9, 10), ATTEMPT_TITLE)];
+  assert.equal(attemptStats(lead, acts).attempts, 2, "email no-answer note is not a real contact → no reset");
+  ok("email button: attempt + note recognised; email note never resets the counter");
 }
 
 // ── Deletable attempts + structured downgrade anchor ──
@@ -332,17 +365,17 @@ const statusAct = (status, ms, id) => ({ done: true, title: statusChangeActionTi
 {
   // A completed "Status changed to {anchor}" action re-anchors the cadence to its
   // done_at → next follow-up recalculates per class (A7/B28/C75).
-  const cases = [["A", 7], ["B", 28], ["C", 75]];
+  const cases = [["A", 7], ["B", 30], ["C", 180]];
   for (const [cls, days] of cases) {
     const lead = { classification: cls, status: "Contacted — qualifying", manual_notes: "[01/01/2026 09:00] old note", created_at: daysAgo(400) };
     const acts = [statusAct("Contacted — qualifying", NOW - days * DAY, `s-${cls}`)];
     const fu = computeFollowup(lead, acts, opts);
     assert.equal(fu.lastContacted, NOW - days * DAY, `${cls}: anchor = status-action done_at`);
-    assert.equal(fu.cadenceDays, days, `${cls}: normal cadence`);
+    assert.equal(fu.cadenceDays, days, `${cls}: cadence`);
     assert.equal(fu.isDueToday, true, `${cls}: contacted exactly ${days}d ago via status change → due today`);
     assert.equal(fu.isOverdue, false);
   }
-  ok("status-change anchor: next follow-up recalculates per class (A7/B28/C75)");
+  ok("status-change anchor: next follow-up recalculates per class (A7/B30/C180)");
 }
 {
   // Deleting the status-change action reverts the anchor to the previous one (the
@@ -361,10 +394,11 @@ const statusAct = (status, ms, id) => ({ done: true, title: statusChangeActionTi
 {
   // The status-change action is a SYSTEM action (recognizable like attempt/downgrade)
   // → the caller never creates a Google event for it. Mirror Dashboard's predicate.
-  const isSystemAction = (title) => title === ATTEMPT_TITLE || String(title || "").startsWith(DOWNGRADE_TITLE) || String(title || "").startsWith(STATUS_CHANGE_TITLE);
+  const isSystemAction = (title) => isAttemptTitle(title) || String(title || "").startsWith(DOWNGRADE_TITLE) || String(title || "").startsWith(STATUS_CHANGE_TITLE);
   assert.equal(statusChangeActionTitle("Viewing booked"), "Status changed to Viewing booked");
   assert.equal(isSystemAction(statusChangeActionTitle("Viewing booked")), true);
   assert.equal(isSystemAction(ATTEMPT_TITLE), true);
+  assert.equal(isSystemAction(ATTEMPT_TITLE_EMAIL), true, "email attempt is also a system action");
   assert.equal(isSystemAction(`${DOWNGRADE_TITLE} → B`), true);
   assert.equal(isSystemAction("Call back the client"), false, "a real user action is NOT a system action");
   ok("status-change action is a system action (no Google event)");

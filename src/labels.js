@@ -248,10 +248,11 @@ const DEFAULTS = {
   fu_show_less: "Ver menos",
   // No-answer one-click log + attempts + auto-downgrade
   na_no_answer: "📞 Sem resposta",
-  fu_attempts_title: "tentativas sem resposta",
+  na_no_answer_email: "✉️ Sem resposta",
+  fu_attempts_title: "rondas sem resposta",
   fu_undo: "Anular",
-  fu_downgraded: "Movido para {to} após {n} tentativas sem resposta",       // toast
-  fu_downgrade_note: "Movido automaticamente para {to} após {n} tentativas sem resposta", // stored note
+  fu_downgraded: "Movido para {to} após {n} rondas sem resposta",       // toast
+  fu_downgrade_note: "Movido automaticamente para {to} após {n} rondas sem resposta", // stored note
   d_last_contacted: "Último contacto",
   d_next_followup: "Próximo seguimento",
 
