@@ -239,6 +239,19 @@ export default {
     fu_downgrade_note: "Auto-moved to {to} after {n} no-answer rounds",   // stored note
     d_last_contacted: "Last contacted",
     d_next_followup: "Next follow-up",
+    // Round-2 rules
+    fu_requalify: "re-qualify",                 // cadence line when a 60-day A re-qualify is due
+    fu_next_email: "Next email",                // drawer: 14-day email spacing line
+    fu_email_due: "email due",                  // suffix when the email is due
+    d_send_breakup: "👋 Send break-up on WhatsApp",
+    d_needs_regrade: "🔁 Needs regrade",
+    d_needs_regrade_flagged: "🔁 Flagged for regrade — in the follow-up list",
+    d_lost_reason: "Lost reason",
+    lost_reason_title: "Why was this lead lost?",
+    lost_reason_hint: "Pick a reason so the pattern can be reviewed later.",
+    lost_reason_confirm: "Mark as Lost",
+    lost_reason_cancel: "Cancel",
+    csv_col_lost_reason: "Lost reason",
     // Calendar
     cal_prev: "Previous",
     cal_next: "Next",
@@ -377,6 +390,9 @@ export default {
     primaryColor: "#C9A96E",     // same gold as SW Places for now
     loginPlaceholder: "email@brandonvanriet.com",
     emailProvider: "system",     // "system" → mailto: (until Brandon says otherwise)
+    // Manual "break-up" WhatsApp text, surfaced on C leads (rule 2). Never sent
+    // automatically — Brandon taps "Send on WhatsApp" when he wants to.
+    breakupMessage: "I'll stop chasing for now. Just reply 'later' if the timing's off and I'll check back when it suits you.",
   },
 
   users: [

@@ -12,8 +12,20 @@ const DAY = 86400000;
 // Cadence (days) by classification, applied UNIFORMLY to every status (there is no
 // separate no-answer retry chain): A weekly, B monthly, C every 6 months.
 const CADENCE_DAYS = { A: 7, B: 30, C: 180 };
-// Untagged (no classification yet): chased once a week, like A.
-const UNCLASSIFIED_DAYS = 7;
+// Untagged (no classification yet): chased every 2 days until it either gets a tag
+// or hits the 4th no-answer round and auto-drops to C.
+const UNCLASSIFIED_DAYS = 2;
+// Email no-answers count toward the same 4-round counter as calls, but the EMAIL
+// follow-up spacing is every 2 weeks, independent of the (fast) call cadence.
+export const EMAIL_CADENCE_DAYS = 14;
+// An A lead with no "Viewing booked" in this many days is surfaced to call +
+// re-qualify, independent of the contact-anchored weekly cadence.
+export const A_REQUALIFY_DAYS = 60;
+// After a lead auto-drops to C, schedule ONE last call this many days out (3–4
+// weeks); if that call is also no-answer the lead continues on the C cadence.
+export const POST_DOWNGRADE_CALL_DAYS = 24;
+// Chase the buyer for feedback this many hours after a booked viewing.
+export const VIEWING_FEEDBACK_CHASE_HOURS = 36;
 // NOTE (spec, deferred): C leads should also receive a newsletter every ~3 months.
 // That is intentionally NOT automated here — the call cadence above is the only
 // thing the engine schedules. Newsletter sends remain a manual/out-of-band step
@@ -63,6 +75,51 @@ const DOWNGRADE_TARGET = { A: "C", B: "C", "": "C" };
 const DOWNGRADE_THRESHOLD = { A: 4, B: 4, "": 4 };
 export function downgradeTarget(cls) { return DOWNGRADE_TARGET[cls || ""] || null; }
 export function downgradeThreshold(cls) { return DOWNGRADE_THRESHOLD[cls || ""] || null; }
+
+// ── Round-2 action conventions (brandon) ──
+// "Needs regrade": a C lead Brandon manually flags (he saw a re-enquiry / reply /
+// listing click). Stored as a PENDING action due now so it surfaces in the Today
+// list immediately; it is a SYSTEM action (no Google event — it's an internal flag,
+// not a calendar touch). Completing/deleting it clears the flag.
+export const REGRADE_TITLE = "🔁 Needs regrade";
+export function isRegradeTitle(title) { return String(title || "") === REGRADE_TITLE; }
+// Title of the "one last call" scheduled when a lead auto-drops to C. A REAL pending
+// call (not a system action) so it mirrors to Google Calendar and surfaces normally.
+export const POST_DOWNGRADE_CALL_TITLE = "📞 Last call before C cadence";
+// Title of the viewing-feedback chase scheduled after a booked viewing. Also a real
+// pending action (mirrors to calendar).
+export const VIEWING_FEEDBACK_TITLE = "📞 Chase viewing feedback";
+
+// Pure schedulers (so the Dashboard logic stays thin and node-testable):
+// one last call POST_DOWNGRADE_CALL_DAYS after dropping to C.
+export function postDowngradeCallMs(fromMs = Date.now(), days = POST_DOWNGRADE_CALL_DAYS) {
+  const ms = Number(fromMs);
+  return (Number.isFinite(ms) ? ms : Date.now()) + days * DAY;
+}
+// Feedback chase VIEWING_FEEDBACK_CHASE_HOURS after the viewing start (null if the
+// viewing time can't be parsed).
+export function viewingFeedbackChaseMs(viewingStartMs, hours = VIEWING_FEEDBACK_CHASE_HOURS) {
+  const ms = Number(viewingStartMs);
+  return Number.isFinite(ms) ? ms + hours * 3600000 : null;
+}
+
+// ── Lost reasons (rule 8) ── Required when a lead is marked "Lost". Stored as a
+// structured notes marker ("Lost reason: X") — universal across the Supabase and
+// Meta-sheet backends (no schema change), visible in the drawer and exportable to
+// CSV by parsing the latest marker.
+export const LOST_REASONS = ["Bought elsewhere", "Budget", "Timing", "Went quiet", "Other"];
+export const LOST_REASON_PREFIX = "Lost reason:";
+export function lostReasonNote(reason) { return `${LOST_REASON_PREFIX} ${reason}`; }
+export function isValidLostReason(reason) { return LOST_REASONS.includes(String(reason || "")); }
+// Latest "Lost reason: X" in the notes wins (notes append chronologically). Stops at
+// a newline or the next "[dd/mm/yyyy hh:mm]" marker so it never swallows later text.
+export function parseLostReason(manualNotes) {
+  const s = String(manualNotes || "");
+  const re = /Lost reason:\s*([^\n[]+)/gi;
+  let m, found = "";
+  while ((m = re.exec(s)) !== null) found = m[1].trim();
+  return found;
+}
 
 // Statuses that count as REAL CONTACT the moment the user selects them (brandon
 // labels). Setting one logs a completed system action (see STATUS_CHANGE_TITLE)
@@ -238,17 +295,30 @@ export function computeFollowup(lead, actions = [], opts = {}) {
   const stats = attemptStats(lead, list, cls);
 
   // lastContacted = latest of note timestamps and completed-action timestamps.
+  // In the same sweep, capture the last ✉️ email attempt (for the 14-day email
+  // cadence, rule 6) and the last "Viewing booked" anchor (for the A 60-day
+  // re-qualify signal, rule 4) — both read structured completed actions only.
   let lastContacted = latestNoteMs(lead && lead.manual_notes);
+  let lastEmailAttempt = null;
+  let lastViewing = null;
+  const viewingTitle = statusChangeActionTitle("Viewing booked");
   for (const a of list) {
     if (!a || !a.done) continue;
     const ms = toMs(a.done_at) ?? toMs(a.created_at);
-    if (ms != null && (lastContacted == null || ms > lastContacted)) lastContacted = ms;
+    if (ms == null) continue;
+    if (lastContacted == null || ms > lastContacted) lastContacted = ms;
+    if ((a.title || "") === ATTEMPT_TITLE_EMAIL && (lastEmailAttempt == null || ms > lastEmailAttempt)) lastEmailAttempt = ms;
+    if ((a.title || "") === viewingTitle && (lastViewing == null || ms > lastViewing)) lastViewing = ms;
   }
+  // Email follow-up is spaced at EMAIL_CADENCE_DAYS from the last email attempt;
+  // null until the lead has had one (nothing to space yet).
+  const nextEmail = lastEmailAttempt != null ? lastEmailAttempt + EMAIL_CADENCE_DAYS * DAY : null;
 
   const base = {
     lastContacted, nextFollowUp: null, isOverdue: false, isDueToday: false,
     daysOverdue: 0, reason: "cadence", classification: cls, cadenceDays, overridden: false,
     nextAction: null, attempts: stats.attempts, attemptThreshold: stats.threshold,
+    lastEmailAttempt, nextEmail, isEmailDue: false, reQualify: false,
   };
 
   // Closed / Lost are never due.
@@ -265,10 +335,22 @@ export function computeFollowup(lead, actions = [], opts = {}) {
     nextFollowUp = baseline + cadenceDays * DAY;
     reason = "cadence";
   } else {
-    // Untagged: chased weekly (UNCLASSIFIED_DAYS), but still flagged for tagging —
-    // reason stays "classify" so the UI keeps nudging a classification.
+    // Untagged: chased every 2 days (UNCLASSIFIED_DAYS), but still flagged for
+    // tagging — reason stays "classify" so the UI keeps nudging a classification.
     nextFollowUp = baseline + UNCLASSIFIED_DAYS * DAY;
     reason = "classify";
+  }
+
+  // Rule 4: an A lead with no "Viewing booked" in A_REQUALIFY_DAYS is surfaced to
+  // call + re-qualify, independent of the (contact-anchored) fast cadence. Anchored
+  // on the last viewing, else creation, floored at the reset so launch doesn't dump
+  // ancient leads as absurdly overdue. Skipped while the lead IS currently "Viewing
+  // booked" (they have a live viewing). Only pulls the due date EARLIER, never later.
+  let reQualify = false;
+  if (cls === "A" && !(lead && lead.status === "Viewing booked")) {
+    const reQualFrom = Math.max(lastViewing != null ? lastViewing : (creationMs(lead) ?? resetMs), resetMs);
+    const reQualAt = reQualFrom + A_REQUALIFY_DAYS * DAY;
+    if (reQualAt < nextFollowUp) { nextFollowUp = reQualAt; reason = "requalify"; reQualify = true; }
   }
 
   // A pending (not-done) action with a due date overrides the cadence. Pick the
@@ -288,6 +370,9 @@ export function computeFollowup(lead, actions = [], opts = {}) {
   const nextIdx = lisbonDayIndex(nextFollowUp);
   const isOverdue = nextIdx < todayIdx;
   const isDueToday = nextIdx === todayIdx;
+  // Email is "due" once its 14-day spacing has elapsed (surfaced separately in the
+  // drawer; it doesn't drive the call-cadence Today list).
+  const isEmailDue = nextEmail != null && lisbonDayIndex(nextEmail) <= todayIdx;
 
   return {
     ...base,
@@ -298,5 +383,7 @@ export function computeFollowup(lead, actions = [], opts = {}) {
     reason,
     overridden,
     nextAction,
+    isEmailDue,
+    reQualify,
   };
 }

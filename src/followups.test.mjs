@@ -1,6 +1,6 @@
 // Unit tests for the follow-up cadence engine. Run: node src/followups.test.mjs
 import assert from "node:assert/strict";
-import { computeFollowup, attemptStats, downgradeTarget, downgradeThreshold, ATTEMPT_TITLE, ATTEMPT_TITLE_EMAIL, isAttemptTitle, DOWNGRADE_TITLE, STATUS_CHANGE_TITLE, PREFILLED_NO_ANSWER_NOTE, PREFILLED_NO_ANSWER_NOTE_EMAIL, isNoAnswerNote, NO_ANSWER_STATUS, CONTACT_ANCHOR_STATUSES, isContactAnchorStatus, statusChangeActionTitle, noAnswerChipVisible, noAnswerStatusTransition, TERMINAL_STATUSES, isTerminalStatus, attemptDotsInfo } from "./followups.js";
+import { computeFollowup, attemptStats, downgradeTarget, downgradeThreshold, ATTEMPT_TITLE, ATTEMPT_TITLE_EMAIL, isAttemptTitle, DOWNGRADE_TITLE, STATUS_CHANGE_TITLE, PREFILLED_NO_ANSWER_NOTE, PREFILLED_NO_ANSWER_NOTE_EMAIL, isNoAnswerNote, NO_ANSWER_STATUS, CONTACT_ANCHOR_STATUSES, isContactAnchorStatus, statusChangeActionTitle, noAnswerChipVisible, noAnswerStatusTransition, TERMINAL_STATUSES, isTerminalStatus, attemptDotsInfo, EMAIL_CADENCE_DAYS, A_REQUALIFY_DAYS, POST_DOWNGRADE_CALL_DAYS, postDowngradeCallMs, VIEWING_FEEDBACK_CHASE_HOURS, viewingFeedbackChaseMs, LOST_REASONS, parseLostReason, lostReasonNote, isValidLostReason, REGRADE_TITLE, isRegradeTitle } from "./followups.js";
 import { compareActions } from "./actions.js";
 
 const DAY = 86400000;
@@ -44,20 +44,21 @@ let n = 0; const ok = (name) => { n++; console.log("✓", name); };
   assert.equal(fu.daysOverdue, 5);
   ok("C cadence overdue by 5 days (180d)");
 }
-// Unclassified: weekly (7d). Created 10 days ago, no contact → overdue "classify".
+// Unclassified: every 2 days (rule 1). Created 3 days ago, no contact → overdue "classify".
 {
-  const fu = computeFollowup({ classification: "", created_at: daysAgo(10), manual_notes: "" }, [], opts);
+  const fu = computeFollowup({ classification: "", created_at: daysAgo(3), manual_notes: "" }, [], opts);
   assert.equal(fu.reason, "classify");
-  assert.equal(fu.cadenceDays, 7, "untagged leads are chased weekly");
+  assert.equal(fu.cadenceDays, 2, "untagged leads are chased every 2 days");
   assert.equal(fu.isOverdue, true);
-  ok("unclassified weekly overdue → classify");
+  ok("unclassified 2d overdue → classify");
 }
-// Unclassified contacted 3 days ago → not yet due (within the 7d week).
+// Unclassified contacted 1 day ago → not yet due (within the 2-day window).
 {
-  const fu = computeFollowup({ classification: "", created_at: daysAgo(30), manual_notes: "" }, [{ done: true, done_at: daysAgo(3) }], opts);
+  const fu = computeFollowup({ classification: "", created_at: daysAgo(30), manual_notes: "" }, [{ done: true, done_at: daysAgo(1) }], opts);
   assert.equal(fu.reason, "classify");
+  assert.equal(fu.cadenceDays, 2);
   assert.equal(fu.isOverdue, false);
-  ok("unclassified within the week not overdue");
+  ok("unclassified within 2 days not overdue");
 }
 // Pending action override: A would be overdue, but a pending action due in 3 days wins.
 {
@@ -137,18 +138,18 @@ const OCT25 = utc(2026, 10, 25);
   ok("reset floor: B from reset not yet due");
 }
 {
-  // Unclassified older than reset → 7d from reset (Oct20), overdue on Oct25.
+  // Unclassified older than reset → 2d from reset (Oct15), overdue on Oct25.
   const fu = computeFollowup({ classification: "", created_at: "2026-05-01T09:00:00Z", manual_notes: "" }, [], ropts(OCT25));
   assert.equal(fu.reason, "classify");
   assert.equal(fu.isOverdue, true);
-  ok("reset floor: unclassified 7d from reset (overdue)");
+  ok("reset floor: unclassified 2d from reset (overdue)");
 }
 {
-  // Unclassified, now = Oct14 (reset+1, within the week) → not yet due.
+  // Unclassified, now = Oct14 (reset+1, within the 2-day window) → not yet due.
   const fu = computeFollowup({ classification: "", created_at: "2026-05-01T09:00:00Z", manual_notes: "" }, [], ropts(utc(2026, 10, 14)));
   assert.equal(fu.isOverdue, false);
   assert.equal(fu.isDueToday, false);
-  ok("reset floor: unclassified within the week of reset not overdue");
+  ok("reset floor: unclassified within 2 days of reset not overdue");
 }
 {
   // Created AFTER reset → uses its OWN creation (Oct20), not the reset. A+7 = Oct27 → not due on Oct25.
@@ -224,15 +225,15 @@ const OCT25 = utc(2026, 10, 25);
   ok("uniform cadence: B = 30 days on every status");
 }
 {
-  // A = 7, C = 180, untagged = 7 — same on the no-answer status as anywhere.
+  // A = 7, C = 180, untagged = 2 — same on the no-answer status as anywhere.
   const a = computeFollowup({ classification: "A", status: NO_ANSWER_STATUS, manual_notes: "", created_at: daysAgo(30) }, [{ done: true, done_at: daysAgo(6) }], opts);
   assert.equal(a.cadenceDays, 7);
   const c = computeFollowup({ classification: "C", status: NO_ANSWER_STATUS, manual_notes: "", created_at: daysAgo(400) }, [{ done: true, done_at: daysAgo(100) }], opts);
   assert.equal(c.cadenceDays, 180);
   assert.equal(c.isOverdue, false, "100 < 180 → not yet due");
-  const u = computeFollowup({ classification: "", status: NO_ANSWER_STATUS, manual_notes: "", created_at: daysAgo(3) }, [], opts);
-  assert.equal(u.cadenceDays, 7, "untagged = 7d on every status");
-  ok("uniform cadence: A=7, C=180, untagged=7 on every status");
+  const u = computeFollowup({ classification: "", status: NO_ANSWER_STATUS, manual_notes: "", created_at: daysAgo(1) }, [], opts);
+  assert.equal(u.cadenceDays, 2, "untagged = 2d on every status");
+  ok("uniform cadence: A=7, C=180, untagged=2 on every status");
 }
 
 // ── Attempt counting ──
@@ -364,10 +365,11 @@ const statusAct = (status, ms, id) => ({ done: true, title: statusChangeActionTi
 }
 {
   // A completed "Status changed to {anchor}" action re-anchors the cadence to its
-  // done_at → next follow-up recalculates per class (A7/B28/C75).
+  // done_at → next follow-up recalculates per class (A7/B30/C180). created_at kept
+  // within 60d so the A 60-day re-qualify (rule 4, covered separately) doesn't fire.
   const cases = [["A", 7], ["B", 30], ["C", 180]];
   for (const [cls, days] of cases) {
-    const lead = { classification: cls, status: "Contacted — qualifying", manual_notes: "[01/01/2026 09:00] old note", created_at: daysAgo(400) };
+    const lead = { classification: cls, status: "Contacted — qualifying", manual_notes: "[01/01/2026 09:00] old note", created_at: daysAgo(40) };
     const acts = [statusAct("Contacted — qualifying", NOW - days * DAY, `s-${cls}`)];
     const fu = computeFollowup(lead, acts, opts);
     assert.equal(fu.lastContacted, NOW - days * DAY, `${cls}: anchor = status-action done_at`);
@@ -381,7 +383,8 @@ const statusAct = (status, ms, id) => ({ done: true, title: statusChangeActionTi
   // Deleting the status-change action reverts the anchor to the previous one (the
   // older note). Nothing else is stored, so removal fully undoes an accidental
   // status change. A(7): note Oct1 (overdue), status action Oct10 (not overdue).
-  const lead = { classification: "A", status: "Contacted — answered", manual_notes: "[01/10/2026 10:00] called", created_at: daysAgo(400) };
+  // created_at within 60d so rule-4 re-qualify doesn't fire (tested separately).
+  const lead = { classification: "A", status: "Contacted — answered", manual_notes: "[01/10/2026 10:00] called", created_at: daysAgo(50) };
   const act = statusAct("Contacted — answered", NOW - 2 * DAY, "sx");
   const withAct = computeFollowup(lead, [act], opts);
   assert.equal(withAct.lastContacted, NOW - 2 * DAY, "anchor = status action while present");
@@ -476,6 +479,126 @@ const statusAct = (status, ms, id) => ({ done: true, title: statusChangeActionTi
   // No followup record → null.
   assert.equal(attemptDotsInfo(null, "Contacted — qualifying"), null, "no followup → null");
   ok("attemptDotsInfo: dots on any non-terminal lead with attempts; no-answer keeps the cap");
+}
+
+// ════════════════════ ROUND-2 RULES ════════════════════
+
+// ── Rule 4: A lead re-qualify after 60 days without a "Viewing booked" ──
+const viewAct = (ms, id) => ({ done: true, title: statusChangeActionTitle("Viewing booked"), done_at: new Date(ms).toISOString(), id });
+{
+  // A lead contacted recently (weekly cadence not due) but whose last viewing was
+  // 61 days ago → re-qualify overrides and the lead is due, reason "requalify".
+  const lead = { classification: "A", status: "Contacted — qualifying", manual_notes: "", created_at: daysAgo(400) };
+  const acts = [
+    { done: true, done_at: daysAgo(1) },                 // contacted yesterday → cadence next = +6d (future)
+    viewAct(NOW - 61 * DAY, "v1"),                        // last viewing 61 days ago
+  ];
+  const fu = computeFollowup(lead, acts, opts);
+  assert.equal(fu.reQualify, true, "A with no viewing in 61d → re-qualify");
+  assert.equal(fu.reason, "requalify");
+  assert.equal(fu.isOverdue, true, "re-qualify date (viewing+60d = 1d ago) is overdue");
+  ok("rule 4: A re-qualifies 60 days after the last viewing");
+}
+{
+  // A lead whose viewing was only 30 days ago → NOT yet re-qualifying; normal cadence.
+  const lead = { classification: "A", status: "Contacted — qualifying", manual_notes: "", created_at: daysAgo(400) };
+  const acts = [{ done: true, done_at: daysAgo(1) }, viewAct(NOW - 30 * DAY, "v1")];
+  const fu = computeFollowup(lead, acts, opts);
+  assert.equal(fu.reQualify, false, "viewing 30d ago → not yet");
+  assert.notEqual(fu.reason, "requalify");
+  ok("rule 4: A with a recent viewing does not re-qualify");
+}
+{
+  // Currently "Viewing booked" → never re-qualifies (live viewing), even if the last
+  // viewing anchor is old.
+  const lead = { classification: "A", status: "Viewing booked", manual_notes: "", created_at: daysAgo(400) };
+  const fu = computeFollowup(lead, [viewAct(NOW - 90 * DAY, "v1")], opts);
+  assert.equal(fu.reQualify, false, "a live viewing suppresses re-qualify");
+  ok("rule 4: a lead currently 'Viewing booked' never re-qualifies");
+}
+{
+  // Re-qualify is A-only: a B lead with no viewing in 90 days does NOT re-qualify.
+  const lead = { classification: "B", status: "Contacted — qualifying", manual_notes: "", created_at: daysAgo(400) };
+  const fu = computeFollowup(lead, [{ done: true, done_at: daysAgo(1) }], opts);
+  assert.equal(fu.reQualify, false, "B leads don't re-qualify on the 60-day rule");
+  ok("rule 4: the 60-day re-qualify is A-only");
+}
+
+// ── Rule 6: email follow-up spacing is 14 days, independent of the call cadence ──
+const emailAtt = (ms, id) => ({ done: true, title: ATTEMPT_TITLE_EMAIL, done_at: new Date(ms).toISOString(), id });
+{
+  assert.equal(EMAIL_CADENCE_DAYS, 14);
+  // Last email attempt 10 days ago → next email = +14d from it = 4 days out → NOT due.
+  const lead = { classification: "A", status: NO_ANSWER_STATUS, manual_notes: "", created_at: daysAgo(40) };
+  const fu10 = computeFollowup(lead, [emailAtt(NOW - 10 * DAY, "e1")], opts);
+  assert.equal(fu10.lastEmailAttempt, NOW - 10 * DAY);
+  assert.equal(fu10.nextEmail, NOW - 10 * DAY + 14 * DAY, "next email = last email + 14d");
+  assert.equal(fu10.isEmailDue, false, "10 days < 14 → email not due yet");
+  // Last email 15 days ago → email due; call cadence (A=7) is a separate signal.
+  const fu15 = computeFollowup(lead, [emailAtt(NOW - 15 * DAY, "e1")], opts);
+  assert.equal(fu15.isEmailDue, true, "15 days ≥ 14 → email due");
+  // No email attempt ever → no email cadence (null), never "due".
+  const fuNone = computeFollowup(lead, [{ done: true, title: ATTEMPT_TITLE, done_at: daysAgo(1) }], opts);
+  assert.equal(fuNone.lastEmailAttempt, null);
+  assert.equal(fuNone.nextEmail, null);
+  assert.equal(fuNone.isEmailDue, false);
+  ok("rule 6: email spacing is 14d from the last email attempt, separate from calls");
+}
+
+// ── Rule 5: one last call 24 days after dropping to C (pure scheduler) ──
+{
+  assert.equal(POST_DOWNGRADE_CALL_DAYS, 24);
+  const from = Date.UTC(2026, 9, 12, 9, 0);
+  assert.equal(postDowngradeCallMs(from), from + 24 * DAY, "post-C call is 24 days out");
+  // Such a pending call action then surfaces via the normal scheduled-action override.
+  const dueAt = new Date(postDowngradeCallMs(NOW)).toISOString();
+  const fu = computeFollowup(
+    { classification: "C", status: NO_ANSWER_STATUS, manual_notes: "", created_at: daysAgo(10) },
+    [{ done: false, due_at: dueAt, id: "call1" }],
+    opts,
+  );
+  assert.equal(fu.overridden, true, "the scheduled last-call overrides the C cadence");
+  assert.equal(fu.reason, "scheduled");
+  assert.equal(fu.nextFollowUp, Date.parse(dueAt));
+  ok("rule 5: post-downgrade call is scheduled 24 days out and surfaces as scheduled");
+}
+
+// ── Rule 7: viewing feedback chase 36 hours after the viewing (pure scheduler) ──
+{
+  assert.equal(VIEWING_FEEDBACK_CHASE_HOURS, 36);
+  const viewingStart = Date.UTC(2026, 9, 20, 15, 0);
+  assert.equal(viewingFeedbackChaseMs(viewingStart), viewingStart + 36 * 3600000, "chase = viewing + 36h");
+  assert.equal(viewingFeedbackChaseMs("not-a-date"), null, "unparseable viewing time → null");
+  ok("rule 7: feedback chase is 36h after the viewing start");
+}
+
+// ── Rule 8: lost reasons (required, stored as a notes marker, parseable) ──
+{
+  assert.deepEqual(LOST_REASONS, ["Bought elsewhere", "Budget", "Timing", "Went quiet", "Other"]);
+  for (const r of LOST_REASONS) assert.equal(isValidLostReason(r), true, `${r} is a valid reason`);
+  assert.equal(isValidLostReason(""), false, "empty is not a valid reason → selection required");
+  assert.equal(isValidLostReason("whatever"), false, "free text is not one of the fixed reasons");
+  assert.equal(lostReasonNote("Budget"), "Lost reason: Budget");
+  // Parse the latest marker from a notes history (newest appended last wins).
+  const notes = "[01/10/2026 10:00] Lost reason: Timing\n[05/10/2026 09:00] called back\n[06/10/2026 11:00] Lost reason: Budget";
+  assert.equal(parseLostReason(notes), "Budget", "latest Lost-reason marker wins");
+  assert.equal(parseLostReason("just a note"), "", "no marker → empty");
+  ok("rule 8: lost reason is required, stored as a notes marker, latest wins");
+}
+
+// ── Needs-regrade flag title ──
+{
+  assert.equal(isRegradeTitle(REGRADE_TITLE), true);
+  assert.equal(isRegradeTitle("📞 No-answer attempt"), false);
+  // A pending regrade action (due now) surfaces as a scheduled override in the list.
+  const fu = computeFollowup(
+    { classification: "C", status: NO_ANSWER_STATUS, manual_notes: "", created_at: daysAgo(10) },
+    [{ done: false, due_at: new Date(NOW).toISOString(), title: REGRADE_TITLE, id: "r1" }],
+    opts,
+  );
+  assert.equal(fu.overridden, true);
+  assert.equal(fu.isDueToday, true, "a regrade flag due now surfaces in the Today list");
+  ok("regrade: a pending 'Needs regrade' action surfaces as due");
 }
 
 console.log(`\nALL ${n} TESTS PASSED ✓`);

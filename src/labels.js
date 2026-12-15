@@ -255,6 +255,19 @@ const DEFAULTS = {
   fu_downgrade_note: "Movido automaticamente para {to} após {n} rondas sem resposta", // stored note
   d_last_contacted: "Último contacto",
   d_next_followup: "Próximo seguimento",
+  // Round-2 rules (brandon only; PT fallbacks for parity)
+  fu_requalify: "requalificar",
+  fu_next_email: "Próximo email",
+  fu_email_due: "email em atraso",
+  d_send_breakup: "👋 Enviar despedida por WhatsApp",
+  d_needs_regrade: "🔁 Requalificar",
+  d_needs_regrade_flagged: "🔁 Marcado para requalificar — na lista de seguimento",
+  d_lost_reason: "Motivo da perda",
+  lost_reason_title: "Porque é que este lead foi perdido?",
+  lost_reason_hint: "Escolhe um motivo para analisar o padrão mais tarde.",
+  lost_reason_confirm: "Marcar como Perdido",
+  lost_reason_cancel: "Cancelar",
+  csv_col_lost_reason: "Motivo da perda",
 
   // ── Calendar (CalendarView / EventModal / DateTimePicker) ──
   cal_prev: "Anterior",
