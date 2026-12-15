@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="pt">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>T2 em Portimão · SW Places</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Montserrat:ital,wght@0,400;0,600;0,800;1,900&display=swap" rel="stylesheet">
+<style>
+  :root { --ink:#1e1a16; --orange:#e9762c; --orange-d:#c85c1a; --grey:#60584f; --base:#faf7f3; }
+  * { box-sizing:border-box; margin:0; }
+  body { font-family:'Montserrat',sans-serif; background:var(--base); color:var(--ink);
+         min-height:100vh; display:flex; align-items:center; justify-content:center; padding:24px 16px; }
+  .card { width:100%; max-width:440px; }
+  .logo { display:block; width:180px; margin:0 auto 28px; }
+  h1 { font-size:15px; font-weight:600; letter-spacing:.12em; text-transform:uppercase; color:var(--orange-d); text-align:center; }
+  h2 { font-style:italic; font-weight:900; font-size:34px; line-height:1.15; text-align:center; margin:10px 0 14px; text-transform:uppercase; }
+  h2 span { color:var(--orange-d); }
+  p.sub { font-size:15px; color:var(--grey); text-align:center; margin-bottom:26px; line-height:1.5; }
+  form { background:#fff; border:1px solid #eee4da; border-radius:20px; padding:22px; box-shadow:0 18px 40px rgba(70,50,35,.12); }
+  label { display:block; font-size:13px; font-weight:600; margin:14px 2px 6px; }
+  label:first-child { margin-top:0; }
+  input[type=text], input[type=tel], input[type=email] {
+    width:100%; padding:13px 14px; font:inherit; font-size:16px;
+    border:1.5px solid #e4dbd1; border-radius:12px; background:#fdfcfa; }
+  input:focus { outline:none; border-color:var(--orange); }
+  .opts { margin-top:18px; display:grid; gap:10px; }
+  .opt { display:flex; gap:10px; align-items:flex-start; background:#faf6f1; border:1.5px solid #eee4da;
+         border-radius:12px; padding:12px; font-size:14px; line-height:1.4; cursor:pointer; }
+  .opt input { margin-top:2px; accent-color:var(--orange); width:18px; height:18px; flex:none; }
+  button { width:100%; margin-top:20px; padding:16px; border:0; border-radius:999px; cursor:pointer;
+           background:var(--orange); color:#fff; font:inherit; font-weight:800; font-size:16px; letter-spacing:.04em; }
+  button:active { background:var(--orange-d); }
+  .fine { font-size:12px; color:var(--grey); text-align:center; margin-top:14px; line-height:1.5; }
+  .hp { position:absolute; left:-5000px; }
+</style>
+</head>
+<body>
+<div class="card">
+  <img class="logo" src="logo.png" alt="SW Places">
+  <h1>Apartamento T2 · Portimão</h1>
+  <h2>Estás a um passo<br>de <span>saber tudo</span></h2>
+  <p class="sub">Deixa o teu contacto para desbloqueares o preço, as fotos e toda a informação do apartamento.</p>
+  <form id="f" autocomplete="on">
+    <label for="n">Nome</label>
+    <input id="n" type="text" required autocomplete="name">
+    <label for="t">Telemóvel</label>
+    <input id="t" type="tel" required autocomplete="tel" inputmode="tel">
+    <label for="e">Email <span style="font-weight:400;color:var(--grey)">(opcional)</span></label>
+    <input id="e" type="email" autocomplete="email">
+    <input class="hp" type="text" id="website" tabindex="-1" autocomplete="off">
+    <div class="opts">
+      <label class="opt"><input type="checkbox" id="c1"><span>Tenho interesse em comprar, para mim, família ou amigos</span></label>
+      <label class="opt"><input type="checkbox" id="c2"><span>Estou a pensar vender a minha casa</span></label>
+    </div>
+    <button id="b" type="submit">DESBLOQUEAR INFORMAÇÃO</button>
+    <p class="fine">Os teus dados vão diretamente para o Gustavo Miguel (SW Places) e servem apenas para te enviar informação sobre este imóvel.</p>
+  </form>
+</div>
+<script>
+const DEST = "https://sw-places.com/imovel/apartamento-t2-com-patio-e-garagem-em-portimao/204822";
+document.getElementById("f").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const b = document.getElementById("b");
+  b.disabled = true; b.textContent = "A DESBLOQUEAR…";
+  const hp = document.getElementById("website").value;
+  const buy = document.getElementById("c1").checked, sell = document.getElementById("c2").checked;
+  const intention = buy && sell ? "Comprar + Vender" : buy ? "Comprar" : sell ? "Vender" : "";
+  if (!hp) {
+    try {
+      await fetch("/api/leads", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: document.getElementById("n").value.trim(),
+          phone: document.getElementById("t").value.trim(),
+          email: document.getElementById("e").value.trim(),
+          intention,
+          source: "Flyer Portimão",
+          notes: "Lead do QR do flyer (T2 Portimão, Apt-1079)" + (intention ? " · " + intention : ""),
+        }),
+      });
+    } catch (e) { /* nunca bloquear a pessoa */ }
+  }
+  window.location.href = DEST;
+});
+</script>
+</body>
+</html>
