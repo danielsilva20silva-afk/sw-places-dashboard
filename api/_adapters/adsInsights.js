@@ -111,6 +111,21 @@ export const QUALIFIED_STATUSES = [
   "Closed",
 ];
 
+// A lead "has a viewing" once its pipeline status reaches a viewing or a close.
+// (Client metric: how many of an ad's leads actually turned into a booked
+// viewing or a deal, not just a qualified contact.)
+export const VIEWING_STATUSES = ["Viewing booked", "Closed"];
+
+// Pipeline statuses may carry a trailing grade suffix (" — A" / " — B" / " — C")
+// once a lead is classified in-status (the follow-up/cadence feature). Strip that
+// suffix before matching a status against a fixed set, so "Viewing booked — A"
+// still counts as a viewing and "Closed — C" still counts as qualified. Only a
+// single trailing A/B/C after an em/en-dash is removed — real status words
+// ("Contacted — qualifying") are untouched.
+export function stripClassSuffix(status) {
+  return s(status).trim().replace(/\s*[—–]\s*[ABC]\s*$/i, "").trim();
+}
+
 // "Meta Ads · Reel A — QdL" → "Reel A — QdL". Bare "Meta Ads" (no ad/form label)
 // → null (unattributed). Non-Meta source (subscribers) → null.
 export function leadAdName(source) {
@@ -171,8 +186,9 @@ export function inWindow(createdAt, window) {
 // WITHIN the window (see presetWindow), with A/B/C + unclassified counts and a
 // qualified-or-better count. Pass `window` to period-scope the join (default null
 // = all-time). Keyed by normAdName; each entry keeps the first-seen display adName.
-export function joinLeadsByAd(leads, { qualifiedStatuses = QUALIFIED_STATUSES, window = null } = {}) {
+export function joinLeadsByAd(leads, { qualifiedStatuses = QUALIFIED_STATUSES, viewingStatuses = VIEWING_STATUSES, window = null } = {}) {
   const qSet = new Set(qualifiedStatuses);
+  const vSet = new Set(viewingStatuses);
   const map = new Map();
   for (const l of Array.isArray(leads) ? leads : []) {
     const adName = leadAdName(l?.source);
@@ -180,7 +196,7 @@ export function joinLeadsByAd(leads, { qualifiedStatuses = QUALIFIED_STATUSES, w
     if (!inWindow(l?.created_at, window)) continue; // period-scope to match Meta's date_preset
     const key = normAdName(adName);
     if (!map.has(key)) {
-      map.set(key, { adName, total: 0, A: 0, B: 0, C: 0, unclassified: 0, qualified: 0 });
+      map.set(key, { adName, total: 0, A: 0, B: 0, C: 0, unclassified: 0, qualified: 0, viewings: 0 });
     }
     const e = map.get(key);
     e.total += 1;
@@ -189,7 +205,10 @@ export function joinLeadsByAd(leads, { qualifiedStatuses = QUALIFIED_STATUSES, w
     else if (cls === "B") e.B += 1;
     else if (cls === "C") e.C += 1;
     else e.unclassified += 1;
-    if (qSet.has(s(l?.status).trim())) e.qualified += 1;
+    // Status matching is grade-suffix tolerant ("Viewing booked — A" counts).
+    const status = stripClassSuffix(l?.status);
+    if (qSet.has(status)) e.qualified += 1;
+    if (vSet.has(status)) e.viewings += 1;
   }
   return map;
 }
@@ -247,7 +266,7 @@ function mapDailyRow(r) {
   return { date: s(r.date_start), spend: num(r.spend), leads: leadCount(r.actions) };
 }
 
-function buildAd(r, { platformByAd, hourlyByAd, dailyByAd, joinMap, thumbnails, videos, previews, facebookUrls, baseline30 }) {
+function buildAd(r, { platformByAd, hourlyByAd, dailyByAd, joinMap, joinMapAll, thumbnails, videos, previews, facebookUrls, baseline30 }) {
   const adId = s(r.ad_id);
   const adName = s(r.ad_name);
   const spend = num(r.spend);
@@ -267,9 +286,14 @@ function buildAd(r, { platformByAd, hourlyByAd, dailyByAd, joinMap, thumbnails, 
     p100: firstActionVal(r.video_p100_watched_actions),
   });
 
-  const join = joinMap.get(normAdName(adName)) || null;
+  const nameKey = normAdName(adName);
+  const join = joinMap.get(nameKey) || null;
   const qualified = join?.qualified || 0;
   const aLeads = join?.A || 0;
+  // All-time twin of the same join (window = null). Grade classifications lag
+  // lead creation, so a short period window reads 0 qualified/A even when the ad
+  // has graded leads all-time; the UI surfaces these as a muted secondary line.
+  const joinAll = (joinMapAll && joinMapAll.get(nameKey)) || null;
 
   return {
     adId,
@@ -306,6 +330,21 @@ function buildAd(r, { platformByAd, hourlyByAd, dailyByAd, joinMap, thumbnails, 
     aLeads,
     costPerQualified: ratio(spend, qualified),
     costPerA: ratio(spend, aLeads),
+    // Leads (in this period window) that reached a booked viewing or a close.
+    viewings: join?.viewings || 0,
+    // All-time secondary counts (window-independent). Benchmarks, sorting, the
+    // top-performers strip and the auto-insights all stay on the PERIOD values
+    // above; these are display-only, shown as a muted "N all-time" line when the
+    // selected period under-counts them (grades lag lead creation).
+    qualifiedAll: joinAll?.qualified || 0,
+    aLeadsAll: joinAll?.A || 0,
+    byClassAll: {
+      A: joinAll?.A || 0,
+      B: joinAll?.B || 0,
+      C: joinAll?.C || 0,
+      unclassified: joinAll?.unclassified || 0,
+    },
+    viewingsAll: joinAll?.viewings || 0,
     // Creative thumbnail (signed Meta CDN URL — fetched fresh each cache rebuild,
     // never persisted beyond the cache TTL). "" when the ad has no creative/thumb;
     // the UI shows a neutral placeholder.
@@ -477,7 +516,7 @@ export function adDiagnoses(ad, benchmarks) {
 
 function computeTotals(ads) {
   let spend = 0, impressions = 0, reach = 0, clicks = 0, leads = 0;
-  let qualified = 0, aLeads = 0, sysLeads = 0;
+  let qualified = 0, aLeads = 0, sysLeads = 0, viewings = 0;
   for (const a of ads) {
     spend += a.spend;
     impressions += a.impressions;
@@ -487,6 +526,7 @@ function computeTotals(ads) {
     qualified += a.qualified;
     aLeads += a.aLeads;
     sysLeads += a.sysLeads;
+    viewings += a.viewings;
   }
   return {
     spend,
@@ -499,6 +539,7 @@ function computeTotals(ads) {
     sysLeads,
     qualified,
     aLeads,
+    viewings,
     costPerQualified: ratio(spend, qualified),
     costPerA: ratio(spend, aLeads),
     ads: ads.length,
@@ -519,6 +560,11 @@ export function assembleAdsInsights({ main, platform, hourly, daily, leads, pres
   // selected period — not the ad's all-time leads.
   const window = presetWindow(preset, now == null ? Date.now() : now);
   const joinMap = joinLeadsByAd(leads, { window });
+  // Second join over the SAME in-memory leads, all-time (no window). On
+  // "maximum" the window is already null, so the period join IS the all-time
+  // join — reuse it rather than recompute. Powers the muted "N all-time"
+  // secondary counts; never feeds benchmarks/sorting/insights.
+  const joinMapAll = window ? joinLeadsByAd(leads, { window: null }) : joinMap;
   const platformByAd = groupByAd(rowsOf(platform));
   const hourlyByAd = groupByAd(rowsOf(hourly));
   const dailyByAd = groupByAd(rowsOf(daily));
@@ -535,7 +581,7 @@ export function assembleAdsInsights({ main, platform, hourly, daily, leads, pres
   }
 
   const ads = rowsOf(main)
-    .map((r) => buildAd(r, { platformByAd, hourlyByAd, dailyByAd, joinMap, thumbnails: thumbMap, videos: videoMap, previews: previewMap, facebookUrls: facebookMap, baseline30 }))
+    .map((r) => buildAd(r, { platformByAd, hourlyByAd, dailyByAd, joinMap, joinMapAll, thumbnails: thumbMap, videos: videoMap, previews: previewMap, facebookUrls: facebookMap, baseline30 }))
     .filter((a) => a.spend > 0)
     .sort((a, b) => b.spend - a.spend);
 

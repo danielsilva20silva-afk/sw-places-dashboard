@@ -135,10 +135,17 @@ const LEGEND = [
   { key: "holdRate", label: "Hold", text: "% of 3s viewers that watched to the end (ThruPlay). Does the video keep people?" },
   { key: "ctr", label: "CTR", text: "% of impressions that clicked the link." },
   { key: "leads", label: "Leads", text: "Form submissions (leads) from Meta, with cost per lead (CPL) below. Sorts by CPL." },
-  { key: "qualified", label: "Qualified", text: "Leads Brandon marked qualified or better, with spend ÷ qualified below. Sorts by € per qualified." },
-  { key: "aLeads", label: "A-leads", text: "A-grade (hot) leads, with € per A-lead below — the single best measure of creative quality. Hover for the A/B/C breakdown. Sorts by € per A." },
+  { key: "qualified", label: "Qualified", text: "Leads Brandon marked qualified or better, with spend ÷ qualified below. Sorts by € per qualified. Grades lag lead creation, so a short window shows fewer than exist — a muted \u201call-time\u201d line gives the full count." },
+  { key: "aLeads", label: "A-leads", text: "A-grade (hot) leads, with € per A-lead below — the single best measure of creative quality. Hover for the A/B/C breakdown (period and all-time). Sorts by € per A. A muted \u201call-time\u201d line appears when the period under-counts." },
+  { key: "viewings", label: "Viewings", text: "Leads from this ad that reached a booked viewing or a close, within the selected period. A muted \u201call-time\u201d line shows the full count when the window under-counts." },
 ];
 const LEGEND_TEXT = Object.fromEntries(LEGEND.map((l) => [l.key, l.text]));
+
+// Grades (A/B/C) and pipeline statuses are applied by hand, days after a lead is
+// created — so any short, recent window necessarily shows fewer qualified / A /
+// viewings than the ad has actually produced. Shown in the legend so a 0 in a
+// 7-day view reads as "not graded yet", not "the page is broken".
+const GRADE_LAG_NOTE = "Qualified, A-leads and Viewings are graded by hand and lag lead creation. A short window (7/14/30 days) under-counts them until leads are graded; the muted \u201call-time\u201d line under a cell is the window-independent total. Spend, cost-per and the benchmarks always reflect the selected period only.";
 
 // A/B/C breakdown as a one-line tooltip string, e.g. "A 2 · B 2 · C 2 · +25 unclassified".
 function abcTip(byClass) {
@@ -146,6 +153,16 @@ function abcTip(byClass) {
   const parts = [`A ${byClass.A || 0}`, `B ${byClass.B || 0}`, `C ${byClass.C || 0}`];
   if (byClass.unclassified) parts.push(`+${byClass.unclassified} unclassified`);
   return parts.join(" · ");
+}
+
+// A/B/C hover tip showing the period breakdown and, when it differs (any window
+// but "maximum"), the all-time breakdown on a second line.
+function abcTipBoth(ad, range) {
+  const period = abcTip(ad.byClass);
+  if (range === "maximum") return period;
+  const all = abcTip(ad.byClassAll);
+  if (!all || all === period) return period;
+  return `Period: ${period}\nAll-time: ${all}`;
 }
 
 // Subtle vs-benchmark cell tint: green when better by >10%, red when worse by
@@ -175,17 +192,18 @@ const COLUMNS = [
   { key: "leads", label: "Leads", title: "Meta leads, with cost per lead below — sorts by CPL", get: (a) => a.leads, fmt: fmtNum, kind: "two", sortKey: (a) => a.cpl,
     cost: { get: (a) => a.cpl, fmt: fmtCost, bench: "cpl", higherBetter: false } },
   { key: "qualified", label: "Qualified", title: "Qualified-or-better leads, with spend ÷ qualified below — sorts by € per qualified", get: (a) => a.qualified, fmt: fmtNum, kind: "two", sortKey: (a) => a.costPerQualified,
-    cost: { get: (a) => a.costPerQualified, fmt: fmtCost, bench: "costPerQualified", higherBetter: false } },
+    cost: { get: (a) => a.costPerQualified, fmt: fmtCost, bench: "costPerQualified", higherBetter: false }, all: (a) => a.qualifiedAll },
   { key: "aLeads", label: "A-leads", title: "A-grade (hot) leads, with € per A-lead below — sorts by € per A. Hover for A/B/C.", get: (a) => a.aLeads, fmt: fmtNum, kind: "two", sortKey: (a) => a.costPerA,
-    cost: { get: (a) => a.costPerA, fmt: fmtCost, bench: "costPerA", higherBetter: false }, tip: (a) => abcTip(a.byClass) },
+    cost: { get: (a) => a.costPerA, fmt: fmtCost, bench: "costPerA", higherBetter: false }, all: (a) => a.aLeadsAll, tip: (a, range) => abcTipBoth(a, range) },
+  { key: "viewings", label: "Viewings", title: "Leads that reached a booked viewing or a close, in the period", get: (a) => a.viewings, fmt: fmtNum, kind: "two", all: (a) => a.viewingsAll },
 ];
 
 const th = {
   fontSize: 10, fontWeight: 700, color: muted, textTransform: "uppercase",
-  letterSpacing: "0.4px", padding: "10px 12px", whiteSpace: "nowrap", cursor: "pointer",
+  letterSpacing: "0.4px", padding: "10px 9px", whiteSpace: "nowrap", cursor: "pointer",
   userSelect: "none", position: "sticky", top: 0, background: "#FBFAF8",
 };
-const td = { fontSize: 13, color: "#222", padding: "11px 12px", whiteSpace: "nowrap" };
+const td = { fontSize: 13, color: "#222", padding: "11px 9px", whiteSpace: "nowrap" };
 
 function StatCard({ label, value, sub }) {
   return (
@@ -346,6 +364,9 @@ function LegendModal({ onClose }) {
               <span style={{ fontSize: 12.5, color: "#444", lineHeight: 1.5 }}>{l.text}</span>
             </div>
           ))}
+        </div>
+        <div style={{ marginTop: 14, padding: "11px 13px", background: "#FBF8F1", border: "1px solid #EADFC2", borderRadius: 10, fontSize: 12, color: "#6B6555", lineHeight: 1.55 }}>
+          {GRADE_LAG_NOTE}
         </div>
       </div>
     </Modal>
@@ -728,18 +749,26 @@ export default function AdsTab() {
                               </span>
                             );
                           } else if (c.kind === "two") {
-                            const costTint = (!isSel && benchmarks) ? tintBg(c.cost.get(ad), benchmarks[c.cost.bench], c.cost.higherBetter) : undefined;
+                            const costTint = (c.cost && !isSel && benchmarks) ? tintBg(c.cost.get(ad), benchmarks[c.cost.bench], c.cost.higherBetter) : undefined;
+                            // All-time secondary line: only when the window
+                            // under-counts (not on "maximum", and all-time >
+                            // period). Grades lag lead creation, so a 7d view
+                            // reads 0 while the ad has graded leads all-time.
+                            const periodVal = c.get(ad);
+                            const allVal = c.all ? c.all(ad) : null;
+                            const showAll = c.all && range !== "maximum" && allVal != null && allVal > (periodVal || 0);
                             content = (
                               <span style={{ display: "inline-flex", flexDirection: "column", alignItems: "flex-end", lineHeight: 1.2 }}>
-                                <span style={{ fontWeight: 600, color: "#111" }}>{c.fmt(c.get(ad))}</span>
-                                <span style={{ fontSize: 11, color: "#999", marginTop: 1, padding: costTint ? "0 5px" : 0, borderRadius: 4, background: costTint }}>{c.cost.fmt(c.cost.get(ad))}</span>
+                                <span style={{ fontWeight: 600, color: "#111" }}>{c.fmt(periodVal)}</span>
+                                {c.cost && <span style={{ fontSize: 11, color: "#999", marginTop: 1, padding: costTint ? "0 5px" : 0, borderRadius: 4, background: costTint }}>{c.cost.fmt(c.cost.get(ad))}</span>}
+                                {showAll && <span style={{ fontSize: 10, color: "#B4AE9F", marginTop: 1 }}>{fmtNum(allVal)} all-time</span>}
                               </span>
                             );
                           } else {
                             content = c.fmt(c.get(ad));
                           }
                           return (
-                            <td key={c.key} title={c.tip ? c.tip(ad) : undefined}
+                            <td key={c.key} title={c.tip ? c.tip(ad, range) : undefined}
                               style={{ ...td, textAlign: c.align || "right", background: c.kind === "two" ? undefined : cellTint,
                                 maxWidth: isAd ? 260 : undefined, overflow: isAd ? "hidden" : undefined, textOverflow: isAd ? "ellipsis" : undefined }}>
                               {content}
