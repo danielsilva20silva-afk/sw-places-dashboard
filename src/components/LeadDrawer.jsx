@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { STATUSES, STATUS_CONFIG, CLASSIFICATION_CONFIG, calendarTriggerStatus, statusRoles } from "../constants";
 import { branding, hasFeature } from "../config";
 import { suggestClassification } from "../suggestClassification";
-import { isNoAnswerNote, noAnswerChipVisible, attemptDotsInfo } from "../followups";
+import { isNoAnswerNote, noAnswerChipVisible, attemptDotsInfo, parseLostReason, REGRADE_TITLE } from "../followups";
 import { t } from "../labels";
 import { leadWhen, relDate, isValidEmail, isValidPhone, cleanField, waNumber, emailHref, emailOpensNewTab, sourceCampaignLabel } from "../utils";
 import { appendNote } from "../notesFormat";
@@ -21,6 +21,8 @@ import NextActions from "./NextActions";
 // Per-client WhatsApp message for the "Sem resposta" button (empty when the
 // client hasn't configured one → the button is hidden).
 const WA_NO_ANSWER = branding.noAnswerMessage || "";
+// Manual "break-up" WhatsApp text, surfaced on C leads (rule 2); empty → hidden.
+const WA_BREAKUP = branding.breakupMessage || "";
 const TEXT_KEYS = ["name", "email", "phone", "budget", "intention", "area", "manual_notes"];
 const SAVE_DEBOUNCE = 900;
 
@@ -30,7 +32,7 @@ const fieldInput = {
 };
 const fieldLabel = { fontSize: 10, color: "#888", textTransform: "uppercase", letterSpacing: "0.5px", margin: "0 0 5px" };
 
-export default function LeadDrawer({ lead, onClose, onUpdate, onDelete, onRequestMeeting, candidates, onMerge, onUnmerge, followup, onLogNoAnswer, onLogNoAnswerEmail, onDeleteAttempt, leadActions, contactLog, onActionCreate, onActionEdit, onActionComplete, onActionDelete, archiveEnabled, isArchived, onArchive, onUnarchive }) {
+export default function LeadDrawer({ lead, onClose, onUpdate, onDelete, onRequestMeeting, onRequestLostReason, onFlagRegrade, candidates, onMerge, onUnmerge, followup, onLogNoAnswer, onLogNoAnswerEmail, onDeleteAttempt, leadActions, contactLog, onActionCreate, onActionEdit, onActionComplete, onActionDelete, archiveEnabled, isArchived, onArchive, onUnarchive }) {
   const [name, setName] = useState(lead.name || "");
   const [email, setEmail] = useState(lead.email || "");
   const [phone, setPhone] = useState(lead.phone || "");
@@ -157,6 +159,13 @@ export default function LeadDrawer({ lead, onClose, onUpdate, onDelete, onReques
   });
 
   const pickStatus = (s) => {
+    // Rule 8 (brandon): "Lost" needs a reason — hand off to the reason modal, which
+    // owns persisting both the status and the reason. Don't flip the pill optimistically
+    // (the status effect re-syncs it if the user cancels the modal anyway).
+    if (onRequestLostReason && s === "Lost") {
+      onRequestLostReason({ ...lead, ...fieldsRef.current });
+      return;
+    }
     setStatus(s);
     // When calendar is enabled, selecting the client's meeting status opens the
     // calendar form pre-filled with the lead's current (edited) details; that
@@ -239,9 +248,21 @@ export default function LeadDrawer({ lead, onClose, onUpdate, onDelete, onReques
   // non-terminal lead with logged attempts shows the raw count (threshold null). Uses
   // the live-synced local `status` so it reacts to status changes while open.
   const noAnswerAttemptsInfo = followupCadenceOn ? attemptDotsInfo(followup, status) : null;
+  // Round-2 drawer bits (brandon only).
+  const isCLead = followupCadenceOn && classification === "C";
+  const lostReason = followupCadenceOn && status === "Lost" ? parseLostReason(manualNotes) : "";
+  const hasPendingRegrade = followupCadenceOn && (leadActions || []).some((a) => a && !a.done && a.title === REGRADE_TITLE);
+  const [regrading, setRegrading] = useState(false);
+  const handleRegrade = async () => {
+    if (regrading || !onFlagRegrade) return;
+    setRegrading(true);
+    try { await onFlagRegrade(lead.id); } finally { setRegrading(false); }
+  };
   const followupCadenceText = (fu) => {
     if (!fu) return "";
     if (fu.overridden) return t("fu_from_action");
+    // Rule 4: an A lead overdue for a 60-day re-qualify call.
+    if (fu.reason === "requalify") return `${fu.classification} · ${t("fu_requalify")}`;
     // Untagged (classify) leads now have a weekly cadence too — show it, still
     // flagged to classify. Classified leads show "{class} · every {n} days".
     if (fu.reason === "classify") return fu.cadenceDays
@@ -442,6 +463,13 @@ export default function LeadDrawer({ lead, onClose, onUpdate, onDelete, onReques
                   {followup.nextFollowUp ? relDate(new Date(followup.nextFollowUp).toISOString()) : "—"}
                 </div>
                 <p style={{ fontSize: 10, color: "#AAA", margin: "4px 0 0" }}>{followupCadenceText(followup)}</p>
+                {/* Rule 6: email follow-up is spaced at 14 days, independent of the
+                    call cadence above. Shown only once the lead has had an email. */}
+                {followup.nextEmail && (
+                  <p style={{ fontSize: 10, color: followup.isEmailDue ? "#1D4ED8" : "#AAA", margin: "2px 0 0" }}>
+                    {t("fu_next_email")}: {relDate(new Date(followup.nextEmail).toISOString())}{followup.isEmailDue ? ` · ${t("fu_email_due")}` : ""}
+                  </p>
+                )}
               </div>
             </div>
           )}
@@ -459,6 +487,32 @@ export default function LeadDrawer({ lead, onClose, onUpdate, onDelete, onReques
                 background: "#25D366", color: "white", borderRadius: 10, padding: "11px", textDecoration: "none",
                 fontSize: 13, fontWeight: 600,
               }}>{t("d_send_whatsapp")}</a>
+            )}
+            {/* Rule 8: the stored lost reason, when this lead is Lost. */}
+            {lostReason && (
+              <p style={{ fontSize: 12, color: "#881337", background: "#FFF1F2", border: "1px solid #FECDD3", borderRadius: 10, padding: "9px 12px", margin: "12px 0 0" }}>
+                {t("d_lost_reason")}: <strong>{lostReason}</strong>
+              </p>
+            )}
+            {/* Rule 2: manual break-up WhatsApp message on C leads (never auto-sent). */}
+            {isCLead && phoneOk && WA_BREAKUP && (
+              <a href={`https://wa.me/${waNumber(phone)}?text=${encodeURIComponent(WA_BREAKUP)}`} target="_blank" rel="noopener noreferrer" style={{
+                display: "flex", alignItems: "center", justifyContent: "center", gap: 8, marginTop: 12,
+                background: "#25D366", color: "white", borderRadius: 10, padding: "11px", textDecoration: "none",
+                fontSize: 13, fontWeight: 600,
+              }}>{t("d_send_breakup")}</a>
+            )}
+            {/* Rule 3: manual "Needs regrade" flag on C leads → surfaces in the Today list. */}
+            {isCLead && onFlagRegrade && (
+              hasPendingRegrade ? (
+                <p style={{ fontSize: 12, color: "#4338CA", background: "#EEF2FF", border: "1px solid #C7D2FE", borderRadius: 10, padding: "9px 12px", margin: "12px 0 0" }}>{t("d_needs_regrade_flagged")}</p>
+              ) : (
+                <button type="button" onClick={handleRegrade} disabled={regrading} style={{
+                  width: "100%", marginTop: 12, background: "white", color: "#4338CA",
+                  border: "1px solid #C7D2FE", borderRadius: 10, padding: "11px",
+                  fontSize: 13, fontWeight: 600, cursor: regrading ? "not-allowed" : "pointer", opacity: regrading ? 0.6 : 1,
+                }}>{t("d_needs_regrade")}</button>
+              )
             )}
           </div>
           {/* Next action — placed right after status (the "what's next" layer). */}

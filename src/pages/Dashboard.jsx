@@ -5,13 +5,14 @@ import { t } from "../labels";
 import { eventTitle } from "../calendarUtils";
 import { relDate, buildMeetingPrefill } from "../utils";
 import { computeDedupe } from "../dedupe";
-import { computeFollowup, attemptStats, downgradeTarget, downgradeThreshold, ATTEMPT_TITLE, ATTEMPT_TITLE_EMAIL, isAttemptTitle, DOWNGRADE_TITLE, STATUS_CHANGE_TITLE, PREFILLED_NO_ANSWER_NOTE, PREFILLED_NO_ANSWER_NOTE_EMAIL, NO_ANSWER_STATUS, isTerminalStatus, isContactAnchorStatus, statusChangeActionTitle, noAnswerStatusTransition } from "../followups";
+import { computeFollowup, attemptStats, downgradeTarget, downgradeThreshold, ATTEMPT_TITLE, ATTEMPT_TITLE_EMAIL, isAttemptTitle, DOWNGRADE_TITLE, STATUS_CHANGE_TITLE, PREFILLED_NO_ANSWER_NOTE, PREFILLED_NO_ANSWER_NOTE_EMAIL, NO_ANSWER_STATUS, isTerminalStatus, isContactAnchorStatus, statusChangeActionTitle, noAnswerStatusTransition, REGRADE_TITLE, isRegradeTitle, POST_DOWNGRADE_CALL_TITLE, postDowngradeCallMs, VIEWING_FEEDBACK_TITLE, viewingFeedbackChaseMs, lostReasonNote } from "../followups";
 import { compareActions } from "../actions";
 import { appendNote } from "../notesFormat";
 import * as api from "../api";
 import Avatar from "../components/Avatar";
 import LeadDrawer from "../components/LeadDrawer";
 import EventModal from "../components/EventModal";
+import LostReasonModal from "../components/LostReasonModal";
 import DashboardTab from "../tabs/DashboardTab";
 import LeadsTab from "../tabs/LeadsTab";
 import AdsTab from "../tabs/AdsTab";
@@ -44,6 +45,7 @@ export default function Dashboard({ onLogout }) {
   const [upcomingEvents, setUpcomingEvents] = useState([]);
   const [calReload, setCalReload] = useState(0);
   const [meetingFlow, setMeetingFlow] = useState(null); // { leadId, prefill } | null
+  const [lostFlow, setLostFlow] = useState(null); // { leadId } | null — "Lost" needs a reason (rule 8)
   const [links, setLinks] = useState([]); // lead-merge links (dedupe feature)
   const [actions, setActions] = useState([]); // per-lead next-action tasks
   const [archivedIds, setArchivedIds] = useState(() => new Set()); // hidden lead ids (archive feature)
@@ -336,12 +338,27 @@ export default function Dashboard({ onLogout }) {
   const changeStatus = (lead, status) => {
     if (calendarOn && status === calendarTriggerStatus) {
       setMeetingFlow({ leadId: lead.id, prefill: buildMeetingPrefill(lead) });
+    } else if (followupCadenceOn && status === "Lost") {
+      // Rule 8: marking Lost requires a reason first (brandon only).
+      setLostFlow({ leadId: lead.id });
     } else {
       updateStatus(lead.id, status);
     }
   };
   // Opened from the LeadDrawer with its current edited values.
   const requestMeeting = (leadLike) => setMeetingFlow({ leadId: leadLike.id, prefill: buildMeetingPrefill(leadLike) });
+  // Opened from the LeadDrawer when "Lost" is picked (rule 8).
+  const requestLostReason = (leadLike) => setLostFlow({ leadId: leadLike.id });
+  // Rule 8: apply "Lost" with the chosen reason, stored as a structured notes marker
+  // (universal across backends; visible in the drawer + exportable to CSV).
+  const confirmLost = async (reason) => {
+    if (!lostFlow) return;
+    const id = String(lostFlow.leadId);
+    const lead = (dedupeOn && enrichedById && enrichedById.get(id)) || leads.find(l => String(l.id) === id);
+    const notes = appendNote(lead?.manual_notes || "", lostReasonNote(reason));
+    setLostFlow(null);
+    await updateLead(id, { status: "Lost", manual_notes: notes });
+  };
   // Delete a lead: persist, then drop it from the list on success
   const deleteLead = async (id) => {
     try {
@@ -423,10 +440,17 @@ export default function Dashboard({ onLogout }) {
   const leadForEvent = (leadId) =>
     (dedupeOn && enrichedById && enrichedById.get(String(leadId))) ||
     leads.find((l) => String(l.id) === String(leadId)) || null;
+  // Parse a saved calendar event's start to ms (ISO, local "YYYY-MM-DDTHH:mm", or ms).
+  const eventStartMs = (ev) => {
+    const s = ev && ev.start;
+    if (s == null) return null;
+    const ms = typeof s === "number" ? s : new Date(s).getTime();
+    return Number.isFinite(ms) ? ms : null;
+  };
   // Attempt + downgrade + status-change marker actions must NEVER get a calendar
   // event (the status-change action is also completed-at-creation, so createAction's
   // !a.done guard already skips it — this keeps the convention explicit).
-  const isSystemAction = (title) => isAttemptTitle(title) || String(title || "").startsWith(DOWNGRADE_TITLE) || String(title || "").startsWith(STATUS_CHANGE_TITLE);
+  const isSystemAction = (title) => isAttemptTitle(title) || isRegradeTitle(title) || String(title || "").startsWith(DOWNGRADE_TITLE) || String(title || "").startsWith(STATUS_CHANGE_TITLE);
 
   const createAction = async (payload) => {
     try {
@@ -544,6 +568,12 @@ export default function Dashboard({ onLogout }) {
           const dgDone = await api.updateAction(dg.id, { done: true });
           setActions(xs => [...xs, dgDone]);
         } catch { /* best-effort; the journal note still records it */ }
+        // Rule 5: schedule ONE last call ~3-4 weeks out (24 days). A real pending
+        // action → mirrors to Google Calendar and surfaces in the Today list; if it's
+        // also no-answer the lead just continues on the C quarterly cadence.
+        try {
+          await createAction({ lead_id: id, title: POST_DOWNGRADE_CALL_TITLE, due_at: new Date(postDowngradeCallMs()).toISOString(), description: "" });
+        } catch { /* best-effort */ }
         clearTimeout(downgradeToastTimer.current);
         setDowngradeToast({ id, from: lead.classification, to: target, attempts, prevNotes: notesWithAttempt });
         downgradeToastTimer.current = setTimeout(() => setDowngradeToast(null), 8000);
@@ -554,6 +584,16 @@ export default function Dashboard({ onLogout }) {
   // Two buttons, one counter: 📞 call and ✉️ email (same-day = one round).
   const logNoAnswer = (leadId) => logNoAnswerAttempt(leadId, "call");
   const logNoAnswerEmail = (leadId) => logNoAnswerAttempt(leadId, "email");
+  // Rule 3: manual "Needs regrade" flag on a C lead (Brandon saw a re-enquiry / reply
+  // / listing click). Stored as a PENDING regrade action due now → surfaces in the
+  // Today list for a call + fresh grade. A system action (no calendar event). Guards
+  // against duplicates so repeated taps don't pile up. No auto re-enquiry detection.
+  const flagRegrade = async (leadId) => {
+    const id = String(leadId);
+    const ids = leadIdsOf((dedupeOn && enrichedById && enrichedById.get(id)) || leads.find(l => String(l.id) === id) || { id });
+    if (actions.some(a => a && !a.done && isRegradeTitle(a.title) && ids.includes(String(a.lead_id)))) return { ok: true };
+    return createAction({ lead_id: id, title: REGRADE_TITLE, due_at: new Date().toISOString(), description: "" });
+  };
   // Undo the last auto-downgrade: restore classification + the pre-downgrade notes
   // (removes the downgrade note; the attempt + its note stay).
   const undoDowngrade = async () => {
@@ -892,6 +932,8 @@ export default function Dashboard({ onLogout }) {
             onLogNoAnswer={followupCadenceOn ? logNoAnswer : undefined}
             onLogNoAnswerEmail={followupCadenceOn ? logNoAnswerEmail : undefined}
             onDeleteAttempt={followupCadenceOn ? deleteAttemptForNote : undefined}
+            onFlagRegrade={followupCadenceOn ? flagRegrade : undefined}
+            onRequestLostReason={followupCadenceOn ? requestLostReason : undefined}
             leadActions={actionsOn && actionsView ? (actionsView.get(id)?.pending || []) : []}
             contactLog={followupCadenceOn && actionsView ? (actionsView.get(id)?.contactLog || []) : []}
             onActionCreate={(fields) => createAction({ lead_id: id, ...fields })}
@@ -909,12 +951,31 @@ export default function Dashboard({ onLogout }) {
       {meetingFlow && (
         <EventModal
           prefill={meetingFlow.prefill}
-          onSaved={() => { updateStatus(meetingFlow.leadId, calendarTriggerStatus); setMeetingFlow(null); setCalReload(r => r + 1); }}
+          onSaved={(ev) => {
+            const leadId = meetingFlow.leadId;
+            updateStatus(leadId, calendarTriggerStatus);
+            // Rule 7: auto-schedule a feedback chase 36h after the viewing. Reuses the
+            // next-action calendar wiring (its own event + Today-list surfacing).
+            const startMs = eventStartMs(ev) ?? (meetingFlow.prefill?.start ? new Date(meetingFlow.prefill.start).getTime() : null);
+            const chaseMs = viewingFeedbackChaseMs(startMs);
+            if (followupCadenceOn && chaseMs) {
+              createAction({ lead_id: String(leadId), title: VIEWING_FEEDBACK_TITLE, due_at: new Date(chaseMs).toISOString(), description: "" }).catch(() => {});
+            }
+            setMeetingFlow(null);
+            setCalReload(r => r + 1);
+          }}
           onClose={() => {
             const keep = window.confirm(`Não criaste o evento no calendário.\n\nMarcar mesmo assim o lead como "${calendarTriggerStatus}"?`);
             if (keep) updateStatus(meetingFlow.leadId, calendarTriggerStatus);
             setMeetingFlow(null);
           }}
+        />
+      )}
+
+      {lostFlow && (
+        <LostReasonModal
+          onConfirm={confirmLost}
+          onClose={() => setLostFlow(null)}
         />
       )}
 

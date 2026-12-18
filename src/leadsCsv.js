@@ -7,10 +7,11 @@
 // the composite primary (contact-field fallback already applied in dedupe.js) —
 // and its "sources" column lists every campaign/source it was merged from.
 
-import config from "./config";
+import config, { hasFeature } from "./config";
 import { t } from "./labels";
 import { cleanField, sourceCampaignLabel } from "./utils";
 import { buildCsv, downloadCsv } from "./csv";
+import { parseLostReason } from "./followups";
 
 // Short campaign/source label for a lead's own source (e.g. "BUYERS REEL",
 // "Landing Page"). Same shortening the Leads source filter uses.
@@ -49,6 +50,9 @@ const COLUMNS = [
   { key: "csv_col_sources", get: sourcesOf },
   { key: "csv_col_classification", get: (l) => l.classification || "" },
   { key: "csv_col_status", get: (l) => l.status || "" },
+  // Rule 8: lost reason parsed from the notes marker, so the pattern is reviewable.
+  // brandon-only (followupCadence) — other clients' exports are byte-identical.
+  ...(hasFeature("followupCadence") ? [{ key: "csv_col_lost_reason", get: (l) => parseLostReason(l.manual_notes) }] : []),
   { key: "csv_col_created", get: isoDate },
   { key: "csv_col_budget", get: (l) => c(l.budget) },
   { key: "csv_col_intent", get: (l) => c(l.intention) },
