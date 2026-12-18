@@ -393,7 +393,11 @@ const META_API_VERSION = "v21.0";
 const META_AD_ACCOUNT_ID = "1694636325217643";
 const META_TOKEN_KEY = "meta_ads_token";
 const ADS_CACHE_TTL_MS = 15 * 60 * 1000;
-const ADS_CACHE_PREFIX = "ads_insights_cache:";
+// v2: payload now carries per-ad all-time counts (qualifiedAll/aLeadsAll/
+// byClassAll) + viewings/viewingsAll. Namespacing the key means a deploy ignores
+// any v1 rows still in app_config (which lack the new fields) instead of serving
+// a stale payload the UI would read as all-zeros.
+const ADS_CACHE_PREFIX = "ads_insights_cache_v2:";
 const CONFIG_TABLE = "app_config";
 const META_PRESETS = new Set(["7d", "14d", "30d", "maximum"]);
 const META_PAGE_LIMIT = 200;

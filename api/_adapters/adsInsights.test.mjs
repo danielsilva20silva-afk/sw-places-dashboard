@@ -565,3 +565,69 @@ test("assembleAdsInsights attaches previewUrl + facebookUrl (two-tier fallback);
   const out2 = assembleAdsInsights({ main, previews: { 2: "https://fb/x" }, leads: [], preset: "7d" });
   assert.equal(out2.ads.find((a) => a.adId === "2").previewUrl, "https://fb/x");
 });
+
+// ════════════════════════════════════════════════════════════════════════════
+// v3: all-time secondary counts (double join) + viewings per ad
+// ════════════════════════════════════════════════════════════════════════════
+import { stripClassSuffix, VIEWING_STATUSES } from "./adsInsights.js";
+
+test("stripClassSuffix drops a trailing A/B/C grade suffix, leaves real status words intact", () => {
+  assert.equal(stripClassSuffix("Viewing booked — A"), "Viewing booked");
+  assert.equal(stripClassSuffix("Closed — C"), "Closed");
+  assert.equal(stripClassSuffix("Contacted — qualifying — A"), "Contacted — qualifying"); // only the final grade
+  assert.equal(stripClassSuffix("Contacted — qualifying"), "Contacted — qualifying");     // not a grade suffix
+  assert.equal(stripClassSuffix("Viewing booked"), "Viewing booked");                     // no suffix
+  assert.equal(stripClassSuffix("  Closed — b  "), "Closed");                             // lowercase + whitespace
+  assert.equal(stripClassSuffix(null), "");
+  assert.deepEqual(VIEWING_STATUSES, ["Viewing booked", "Closed"]);
+});
+
+test("joinLeadsByAd counts viewings (Viewing booked / Closed) and tolerates grade suffixes", () => {
+  const leads = [
+    { source: "Meta Ads · Reel A", classification: "A", status: "Viewing booked — A" },     // viewing + qualified (suffix)
+    { source: "Meta Ads · Reel A", classification: "C", status: "Closed" },                  // viewing + qualified
+    { source: "Meta Ads · Reel A", classification: "B", status: "Contacted — qualifying" },  // qualified, NOT a viewing
+    { source: "Meta Ads · Reel A", classification: "", status: "New" },                      // neither
+  ];
+  const a = joinLeadsByAd(leads).get("reel a");
+  assert.equal(a.viewings, 2);  // Viewing booked — A + Closed
+  assert.equal(a.qualified, 3); // both viewings + qualifying (suffix-tolerant match)
+  assert.equal(a.total, 4);
+});
+
+test("assembleAdsInsights exposes all-time secondary counts + viewings; the period join stays windowed", () => {
+  const now = Date.parse("2026-02-10T12:00:00Z");
+  const main = { data: [{ ad_id: "1", ad_name: "Reel A", spend: "100", impressions: "4000", inline_link_clicks: "40", actions: [{ action_type: "lead", value: "7" }] }] };
+  const leads = [
+    // recent — inside the 7-day window
+    { source: "Meta Ads · Reel A", classification: "A", status: "Viewing booked", created_at: "2026-02-09T09:00:00Z" },
+    { source: "Meta Ads · Reel A", classification: "B", status: "New", created_at: "2026-02-08T09:00:00Z" },
+    // older but graded — outside the window (the "reads 0 in a 7d view" case)
+    { source: "Meta Ads · Reel A", classification: "A", status: "Closed", created_at: "2025-12-01T09:00:00Z" },
+    { source: "Meta Ads · Reel A", classification: "A", status: "Closed", created_at: "2025-11-15T09:00:00Z" },
+  ];
+  const win = assembleAdsInsights({ main, leads, preset: "7d", now });
+  const a = win.ads[0];
+  // period (windowed) values — unchanged behaviour
+  assert.equal(a.aLeads, 1);
+  assert.equal(a.qualified, 1);   // 1 recent Viewing booked
+  assert.equal(a.viewings, 1);    // 1 recent viewing
+  assert.equal(a.byClass.A, 1);
+  // all-time twin — every graded lead, window-independent
+  assert.equal(a.aLeadsAll, 3);
+  assert.equal(a.qualifiedAll, 3);   // Viewing booked + 2× Closed
+  assert.equal(a.viewingsAll, 3);
+  assert.equal(a.byClassAll.A, 3);
+  assert.equal(a.byClassAll.B, 1);
+  // totals carry the PERIOD viewings
+  assert.equal(win.totals.viewings, 1);
+
+  // on "maximum" the period join IS the all-time join — the two coincide
+  const all = assembleAdsInsights({ main, leads, preset: "maximum", now });
+  const m = all.ads[0];
+  assert.equal(m.aLeads, m.aLeadsAll);
+  assert.equal(m.qualified, m.qualifiedAll);
+  assert.equal(m.viewings, m.viewingsAll);
+  assert.equal(m.viewings, 3);
+  assert.equal(all.totals.viewings, 3);
+});
