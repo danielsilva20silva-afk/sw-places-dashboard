@@ -11,8 +11,8 @@ import DateTimePicker from "./DateTimePicker";
 // - prefillDate / prefill: seed the CREATE form (day, or title/desc/location/start).
 // The end is start + a chosen DURATION, so it can never precede the start.
 
-const label = { fontSize: 10, color: "#888", textTransform: "uppercase", letterSpacing: "0.5px", fontWeight: 600, display: "block", marginBottom: 6 };
-const input = { width: "100%", border: "1px solid #E5E5E5", borderRadius: 10, padding: "10px 12px", fontSize: 13, outline: "none", color: "#111", boxSizing: "border-box", fontFamily: "inherit", background: "white" };
+const label = { fontSize: 10, color: "var(--text-muted, #888)", textTransform: "uppercase", letterSpacing: "0.5px", fontWeight: 600, display: "block", marginBottom: 6 };
+const input = { width: "100%", border: "1px solid var(--border, #E5E5E5)", borderRadius: 10, padding: "10px 12px", fontSize: 13, outline: "none", color: "var(--text, #111)", boxSizing: "border-box", fontFamily: "inherit", background: "var(--surface-2, white)" };
 
 const DURATIONS = [15, 30, 45, 60, 90, 120, 180, 240];
 const fmtDur = (m) => { if (m < 60) return `${m} min`; const h = Math.floor(m / 60), r = m % 60; return r ? `${h}h${p2(r)}` : `${h}h`; };
@@ -134,30 +134,30 @@ export default function EventModal({ event, prefillDate, prefill, onClose, onSav
   // Safe-area insets in the overlay padding keep the centered card clear of the
   // notch / home indicator; the card itself scrolls with momentum.
   return createPortal(
-    <div onClick={onClose} style={{ position: "fixed", inset: 0, zIndex: 70, background: "rgba(0,0,0,0.35)", backdropFilter: "blur(2px)", display: "flex", alignItems: "center", justifyContent: "center", padding: "calc(16px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right)) calc(16px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left))", fontFamily: "'Inter', -apple-system, sans-serif" }}>
-      <div onClick={(e) => e.stopPropagation()} style={{ background: "white", borderRadius: 16, width: "100%", maxWidth: 400, maxHeight: "90vh", overflowY: "auto", WebkitOverflowScrolling: "touch", overscrollBehavior: "contain", padding: 24, boxShadow: "0 12px 48px rgba(0,0,0,0.18)" }}>
+    <div onClick={onClose} style={{ position: "fixed", inset: 0, zIndex: 70, background: "var(--overlay, rgba(0,0,0,0.35))", backdropFilter: "blur(2px)", display: "flex", alignItems: "center", justifyContent: "center", padding: "calc(16px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right)) calc(16px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left))", fontFamily: "'Inter', -apple-system, sans-serif" }}>
+      <div onClick={(e) => e.stopPropagation()} style={{ background: "var(--pop-bg, white)", borderRadius: 16, width: "100%", maxWidth: 400, maxHeight: "90vh", overflowY: "auto", WebkitOverflowScrolling: "touch", overscrollBehavior: "contain", padding: 24, boxShadow: "var(--shadow-pop, 0 12px 48px rgba(0,0,0,0.18))" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 18 }}>
-          <h2 style={{ fontSize: 16, fontWeight: 700, color: "#111", margin: 0 }}>
+          <h2 style={{ fontSize: 16, fontWeight: 700, color: "var(--text, #111)", margin: 0 }}>
             {isNew ? t("cal_new_title") : editing ? t("cal_edit_title") : t("cal_view_title")}
           </h2>
-          <button onClick={onClose} style={{ background: "#F5F5F5", border: "none", borderRadius: 8, width: 28, height: 28, fontSize: 16, color: "#888", cursor: "pointer" }}>×</button>
+          <button onClick={onClose} style={{ background: "var(--surface-2, #F5F5F5)", border: "none", borderRadius: 8, width: 28, height: 28, fontSize: 16, color: "var(--text-muted, #888)", cursor: "pointer" }}>×</button>
         </div>
 
         {!editing && event ? (
           <>
-            <p style={{ fontSize: 17, fontWeight: 700, color: "#111", margin: "0 0 6px" }}>{eventTitle(event)}</p>
+            <p style={{ fontSize: 17, fontWeight: 700, color: "var(--text, #111)", margin: "0 0 6px" }}>{eventTitle(event)}</p>
             <p style={{ fontSize: 13, color: GOLD, fontWeight: 600, textTransform: "capitalize", margin: "0 0 14px" }}>{viewWhen()}</p>
-            {event.location && <p style={{ fontSize: 13, color: "#555", margin: "0 0 10px" }}>📍 {event.location}</p>}
-            {event.description && <p style={{ fontSize: 13, color: "#555", margin: "0 0 10px", whiteSpace: "pre-wrap", lineHeight: 1.5 }}>{event.description}</p>}
-            {error && <div style={{ background: "#FFF1F2", border: "1px solid #FECDD3", color: "#BE123C", borderRadius: 10, padding: "10px 14px", fontSize: 13, margin: "12px 0" }}>{error}</div>}
+            {event.location && <p style={{ fontSize: 13, color: "var(--text-muted, #555)", margin: "0 0 10px" }}>📍 {event.location}</p>}
+            {event.description && <p style={{ fontSize: 13, color: "var(--text-muted, #555)", margin: "0 0 10px", whiteSpace: "pre-wrap", lineHeight: 1.5 }}>{event.description}</p>}
+            {error && <div style={{ background: "var(--danger-bg, #FFF1F2)", border: "1px solid var(--danger-border, #FECDD3)", color: "var(--danger, #BE123C)", borderRadius: 10, padding: "10px 14px", fontSize: 13, margin: "12px 0" }}>{error}</div>}
             {/* Read-only events live on a secondary (display-only) calendar — no
                 edit/delete (the dashboard never writes to non-primary calendars). */}
             {event.readOnly ? (
-              <p style={{ fontSize: 12, color: "#888", fontStyle: "italic", margin: "18px 0 0" }}>🔒 {t("cal_readonly")}</p>
+              <p style={{ fontSize: 12, color: "var(--text-muted, #888)", fontStyle: "italic", margin: "18px 0 0" }}>🔒 {t("cal_readonly")}</p>
             ) : (
               <div style={{ display: "flex", gap: 10, marginTop: 18 }}>
-                <button onClick={() => setEditing(true)} style={{ flex: 1, background: "#111", color: "white", border: "none", borderRadius: 12, padding: 12, fontSize: 14, fontWeight: 600, cursor: "pointer" }}>{t("cal_edit")}</button>
-                <button onClick={remove} disabled={busy} style={{ background: "#FFF1F2", color: "#DC2626", border: "1px solid #FECDD3", borderRadius: 12, padding: "12px 18px", fontSize: 14, fontWeight: 600, cursor: busy ? "default" : "pointer" }}>{busy ? "…" : t("cal_delete")}</button>
+                <button onClick={() => setEditing(true)} style={{ flex: 1, background: "var(--btn-primary-bg, #111)", color: "var(--btn-primary-text, white)", border: "none", borderRadius: 12, padding: 12, fontSize: 14, fontWeight: 600, cursor: "pointer" }}>{t("cal_edit")}</button>
+                <button onClick={remove} disabled={busy} style={{ background: "var(--danger-bg, #FFF1F2)", color: "var(--danger, #DC2626)", border: "1px solid var(--danger-border, #FECDD3)", borderRadius: 12, padding: "12px 18px", fontSize: 14, fontWeight: 600, cursor: busy ? "default" : "pointer" }}>{busy ? "…" : t("cal_delete")}</button>
               </div>
             )}
           </>
@@ -167,7 +167,7 @@ export default function EventModal({ event, prefillDate, prefill, onClose, onSav
               <label style={label}>{t("cal_f_title")}</label>
               <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder={t("cal_title_ph")} style={input} autoFocus />
             </div>
-            <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "#555", margin: "0 0 14px", cursor: "pointer" }}>
+            <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--text-muted, #555)", margin: "0 0 14px", cursor: "pointer" }}>
               <input type="checkbox" checked={allDay} onChange={(e) => setAllDay(e.target.checked)} /> {t("cal_all_day")}
             </label>
             {allDay ? (
@@ -187,7 +187,7 @@ export default function EventModal({ event, prefillDate, prefill, onClose, onSav
                     <select value={duration} onChange={(e) => setDuration(Number(e.target.value))} style={{ ...input, width: "auto", cursor: "pointer", paddingRight: 28 }}>
                       {durOptions.map((m) => <option key={m} value={m}>{fmtDur(m)}</option>)}
                     </select>
-                    <span style={{ fontSize: 12, color: "#888" }}>{endLabel}</span>
+                    <span style={{ fontSize: 12, color: "var(--text-muted, #888)" }}>{endLabel}</span>
                   </div>
                 </div>
               </>
@@ -199,17 +199,17 @@ export default function EventModal({ event, prefillDate, prefill, onClose, onSav
               </select>
             </div>
             <div style={{ marginBottom: 14 }}>
-              <label style={label}>{t("cal_location")} <span style={{ color: "#BBB", fontWeight: 400 }}>{t("cal_optional")}</span></label>
+              <label style={label}>{t("cal_location")} <span style={{ color: "var(--text-faint, #BBB)", fontWeight: 400 }}>{t("cal_optional")}</span></label>
               <input value={location} onChange={(e) => setLocation(e.target.value)} placeholder={t("cal_location_ph")} style={input} />
             </div>
             <div style={{ marginBottom: 4 }}>
-              <label style={label}>{t("cal_description")} <span style={{ color: "#BBB", fontWeight: 400 }}>{t("cal_optional")}</span></label>
+              <label style={label}>{t("cal_description")} <span style={{ color: "var(--text-faint, #BBB)", fontWeight: 400 }}>{t("cal_optional")}</span></label>
               <textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={3} style={{ ...input, resize: "vertical" }} />
             </div>
-            {error && <div style={{ background: "#FFF1F2", border: "1px solid #FECDD3", color: "#BE123C", borderRadius: 10, padding: "10px 14px", fontSize: 13, margin: "12px 0 0" }}>{error}</div>}
+            {error && <div style={{ background: "var(--danger-bg, #FFF1F2)", border: "1px solid var(--danger-border, #FECDD3)", color: "var(--danger, #BE123C)", borderRadius: 10, padding: "10px 14px", fontSize: 13, margin: "12px 0 0" }}>{error}</div>}
             <div style={{ display: "flex", gap: 10, marginTop: 18 }}>
-              <button onClick={save} disabled={busy} style={{ flex: 1, background: "#111", color: "white", border: "none", borderRadius: 12, padding: 12, fontSize: 14, fontWeight: 600, cursor: busy ? "default" : "pointer", opacity: busy ? 0.7 : 1 }}>{busy ? t("save_saving") : t("notes_save")}</button>
-              <button onClick={isNew ? onClose : () => setEditing(false)} disabled={busy} style={{ padding: "12px 18px", border: "1px solid #E5E5E5", borderRadius: 12, fontSize: 14, color: "#555", background: "white", cursor: "pointer" }}>{t("notes_cancel")}</button>
+              <button onClick={save} disabled={busy} style={{ flex: 1, background: "var(--btn-primary-bg, #111)", color: "var(--btn-primary-text, white)", border: "none", borderRadius: 12, padding: 12, fontSize: 14, fontWeight: 600, cursor: busy ? "default" : "pointer", opacity: busy ? 0.7 : 1 }}>{busy ? t("save_saving") : t("notes_save")}</button>
+              <button onClick={isNew ? onClose : () => setEditing(false)} disabled={busy} style={{ padding: "12px 18px", border: "1px solid var(--border, #E5E5E5)", borderRadius: 12, fontSize: 14, color: "var(--text-muted, #555)", background: "var(--surface-2, white)", cursor: "pointer" }}>{t("notes_cancel")}</button>
             </div>
           </>
         )}

@@ -28,7 +28,7 @@ export default function Login({ onLogin }) {
 
   return (
     <div style={{
-      minHeight: "100vh", background: "#F8F7F4",
+      minHeight: "100vh", background: "var(--app-bg, #F8F7F4)",
       display: "flex", alignItems: "center", justifyContent: "center",
       fontFamily: "'Inter', -apple-system, sans-serif", padding: 16,
     }}>
@@ -38,19 +38,19 @@ export default function Login({ onLogin }) {
           <div style={{
             width: 52, height: 52, background: branding.primaryColor, borderRadius: 14,
             display: "flex", alignItems: "center", justifyContent: "center",
-            fontSize: 22, fontWeight: 700, color: "white", margin: "0 auto 16px",
+            fontSize: 22, fontWeight: 700, color: "var(--text-strong, white)", margin: "0 auto 16px",
           }}>{branding.logoMonogram}</div>
-          <h1 style={{ fontSize: 22, fontWeight: 700, color: "#111", margin: 0, letterSpacing: "-0.5px" }}>{branding.logoText}</h1>
-          <p style={{ fontSize: 14, color: "#888", margin: "6px 0 0" }}>{branding.tagline}</p>
+          <h1 style={{ fontSize: 22, fontWeight: 700, color: "var(--text, #111)", margin: 0, letterSpacing: "-0.5px" }}>{branding.logoText}</h1>
+          <p style={{ fontSize: 14, color: "var(--text-muted, #888)", margin: "6px 0 0" }}>{branding.tagline}</p>
         </div>
 
         {/* Card */}
-        <div style={{ background: "white", borderRadius: 20, border: "1px solid #EBEBEB", padding: "32px 28px", boxShadow: "0 4px 24px rgba(0,0,0,0.06)" }}>
-          <h2 style={{ fontSize: 17, fontWeight: 600, color: "#111", margin: "0 0 24px" }}>{t("login_title")}</h2>
+        <div style={{ background: "var(--surface, white)", borderRadius: 20, border: "1px solid var(--border, #EBEBEB)", padding: "32px 28px", boxShadow: "var(--shadow-card, 0 4px 24px rgba(0,0,0,0.06))" }}>
+          <h2 style={{ fontSize: 17, fontWeight: 600, color: "var(--text, #111)", margin: "0 0 24px" }}>{t("login_title")}</h2>
 
           <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: 16 }}>
             <div>
-              <label style={{ fontSize: 11, color: "#888", textTransform: "uppercase", letterSpacing: "0.5px", fontWeight: 600, display: "block", marginBottom: 6 }}>
+              <label style={{ fontSize: 11, color: "var(--text-muted, #888)", textTransform: "uppercase", letterSpacing: "0.5px", fontWeight: 600, display: "block", marginBottom: 6 }}>
                 Email
               </label>
               <input
@@ -60,17 +60,17 @@ export default function Login({ onLogin }) {
                 placeholder={branding.loginPlaceholder}
                 required
                 style={{
-                  width: "100%", border: "1px solid #E5E5E5", borderRadius: 10,
-                  padding: "11px 14px", fontSize: 14, outline: "none", color: "#111",
+                  width: "100%", background: "var(--surface-2, white)", border: "1px solid var(--border, #E5E5E5)", borderRadius: 10,
+                  padding: "11px 14px", fontSize: 14, outline: "none", color: "var(--text, #111)",
                   boxSizing: "border-box", fontFamily: "inherit", transition: "border 0.15s",
                 }}
                 onFocus={e => e.target.style.borderColor = branding.primaryColor}
-                onBlur={e => e.target.style.borderColor = "#E5E5E5"}
+                onBlur={e => e.target.style.borderColor = "var(--border, #E5E5E5)"}
               />
             </div>
 
             <div>
-              <label style={{ fontSize: 11, color: "#888", textTransform: "uppercase", letterSpacing: "0.5px", fontWeight: 600, display: "block", marginBottom: 6 }}>
+              <label style={{ fontSize: 11, color: "var(--text-muted, #888)", textTransform: "uppercase", letterSpacing: "0.5px", fontWeight: 600, display: "block", marginBottom: 6 }}>
                 Password
               </label>
               <input
@@ -80,23 +80,23 @@ export default function Login({ onLogin }) {
                 placeholder="••••••••"
                 required
                 style={{
-                  width: "100%", border: "1px solid #E5E5E5", borderRadius: 10,
-                  padding: "11px 14px", fontSize: 14, outline: "none", color: "#111",
+                  width: "100%", background: "var(--surface-2, white)", border: "1px solid var(--border, #E5E5E5)", borderRadius: 10,
+                  padding: "11px 14px", fontSize: 14, outline: "none", color: "var(--text, #111)",
                   boxSizing: "border-box", fontFamily: "inherit", transition: "border 0.15s",
                 }}
                 onFocus={e => e.target.style.borderColor = branding.primaryColor}
-                onBlur={e => e.target.style.borderColor = "#E5E5E5"}
+                onBlur={e => e.target.style.borderColor = "var(--border, #E5E5E5)"}
               />
             </div>
 
             {error && (
-              <div style={{ background: "#FFF1F2", border: "1px solid #FECDD3", borderRadius: 10, padding: "10px 14px", fontSize: 13, color: "#BE123C" }}>
+              <div style={{ background: "var(--danger-bg, #FFF1F2)", border: "1px solid var(--danger-border, #FECDD3)", borderRadius: 10, padding: "10px 14px", fontSize: 13, color: "var(--danger, #BE123C)" }}>
                 {error}
               </div>
             )}
 
             <button type="submit" disabled={loading} style={{
-              background: loading ? "#E5E5E5" : "#111", color: loading ? "#999" : "white",
+              background: loading ? "var(--surface-2, #E5E5E5)" : "var(--btn-primary-bg, #111)", color: loading ? "var(--text-muted, #999)" : "var(--btn-primary-text, white)",
               border: "none", borderRadius: 12, padding: "13px", fontSize: 14,
               fontWeight: 600, cursor: loading ? "not-allowed" : "pointer",
               marginTop: 4, transition: "all 0.15s",
@@ -106,7 +106,7 @@ export default function Login({ onLogin }) {
           </form>
         </div>
 
-        <p style={{ position: "absolute", top: "100%", left: 0, right: 0, marginTop: 24, textAlign: "center", fontSize: 12, color: "#CCC" }}>
+        <p style={{ position: "absolute", top: "100%", left: 0, right: 0, marginTop: 24, textAlign: "center", fontSize: 12, color: "var(--text-ghost, #CCC)" }}>
           {branding.name} © 2026
         </p>
       </div>

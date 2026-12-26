@@ -23,10 +23,10 @@ const HOUR_START = 7, HOUR_END = 22, HOUR_H = 46;
 // Primary calendar keeps the gold accent; secondary (read-only) calendars use a
 // muted gray so they're visually distinguishable. Consistent across all views.
 const GRAY = "#6B7280";
-const chipTimed = { background: GOLD + "22", borderLeft: `3px solid ${GOLD}`, color: "#3a2f16" };
-const chipTimedSecondary = { background: "#F3F4F6", borderLeft: `3px solid ${GRAY}`, color: "#4B5563" };
-const chipAllDay = { background: "#111", color: "white" };
-const chipAllDaySecondary = { background: GRAY, color: "white" };
+const chipTimed = { background: GOLD + "22", borderLeft: `3px solid ${GOLD}`, color: "var(--accent, #3a2f16)" };
+const chipTimedSecondary = { background: "var(--surface-2, #F3F4F6)", borderLeft: `3px solid ${GRAY}`, color: "var(--text-muted, #4B5563)" };
+const chipAllDay = { background: "var(--surface-3, #111)", color: "var(--text-strong, white)" };
+const chipAllDaySecondary = { background: GRAY, color: "var(--text-strong, white)" };
 const chipStyleFor = (ev) => ev.allDay
   ? (ev.readOnly ? chipAllDaySecondary : chipAllDay)
   : (ev.readOnly ? chipTimedSecondary : chipTimed);
@@ -101,24 +101,24 @@ export default function CalendarView({ refreshKey = 0, onChanged, extraEvents })
         return `${s.toLocaleDateString(t("date_locale"), { day: "numeric", month: "short" })} – ${e.toLocaleDateString(t("date_locale"), { day: "numeric", month: "short" })}`; })()
     : monthTitle(anchor);
 
-  const btn = (extra) => ({ border: "1px solid #E5E5E5", background: "white", borderRadius: 8, padding: "6px 10px", fontSize: 13, cursor: "pointer", color: "#555", ...extra });
+  const btn = (extra) => ({ border: "1px solid var(--border, #E5E5E5)", background: "var(--surface-2, white)", borderRadius: 8, padding: "6px 10px", fontSize: 13, cursor: "pointer", color: "var(--text-muted, #555)", ...extra });
 
   return (
-    <div style={{ background: "white", borderRadius: 16, border: "1px solid #EBEBEB", padding: isMobile ? 14 : 20 }}>
+    <div style={{ background: "var(--surface, white)", borderRadius: 16, border: "1px solid var(--border, #EBEBEB)", boxShadow: "var(--shadow-card, none)", padding: isMobile ? 14 : 20 }}>
       {/* Header */}
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, marginBottom: 16, flexWrap: "wrap" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <button onClick={() => step(-1)} style={btn({ fontWeight: 700 })} aria-label={t("cal_prev")}>‹</button>
           <button onClick={() => step(1)} style={btn({ fontWeight: 700 })} aria-label={t("cal_next")}>›</button>
           <button onClick={goToday} style={btn()}>{t("today")}</button>
-          <span style={{ fontSize: 15, fontWeight: 700, color: "#111", textTransform: "capitalize", marginLeft: 4 }}>{title}</span>
+          <span style={{ fontSize: 15, fontWeight: 700, color: "var(--text, #111)", textTransform: "capitalize", marginLeft: 4 }}>{title}</span>
           {refreshing && !firstLoad && <span style={{ fontSize: 12, color: GOLD, fontWeight: 600, marginLeft: 2 }}>{t("cal_updating")}</span>}
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           {!isMobile && (
-            <div style={{ display: "flex", border: "1px solid #E5E5E5", borderRadius: 8, overflow: "hidden" }}>
+            <div style={{ display: "flex", border: "1px solid var(--border, #E5E5E5)", borderRadius: 8, overflow: "hidden" }}>
               {[["month", t("cal_month")], ["week", t("cal_week")]].map(([v, l]) => (
-                <button key={v} onClick={() => setView(v)} style={{ border: "none", padding: "6px 12px", fontSize: 13, cursor: "pointer", fontWeight: 600, background: view === v ? "#111" : "white", color: view === v ? "white" : "#666" }}>{l}</button>
+                <button key={v} onClick={() => setView(v)} style={{ border: "none", padding: "6px 12px", fontSize: 13, cursor: "pointer", fontWeight: 600, background: view === v ? "var(--btn-primary-bg, #111)" : "var(--surface-2, white)", color: view === v ? "var(--btn-primary-text, white)" : "var(--text-muted, #666)" }}>{l}</button>
               ))}
             </div>
           )}
@@ -129,27 +129,27 @@ export default function CalendarView({ refreshKey = 0, onChanged, extraEvents })
       {/* Legend — only when there are secondary-calendar events to distinguish
           (single-calendar clients like swplaces never show it). */}
       {events.some((e) => e.readOnly) && (
-        <div style={{ display: "flex", gap: 16, marginBottom: 12, fontSize: 11, color: "#888" }}>
+        <div style={{ display: "flex", gap: 16, marginBottom: 12, fontSize: 11, color: "var(--text-muted, #888)" }}>
           <span style={{ display: "flex", alignItems: "center", gap: 5 }}><span style={{ width: 8, height: 8, borderRadius: "50%", background: GOLD }} />{t("cal_legend_primary")}</span>
           <span style={{ display: "flex", alignItems: "center", gap: 5 }}><span style={{ width: 8, height: 8, borderRadius: "50%", background: GRAY }} />{t("cal_legend_secondary")}</span>
         </div>
       )}
 
       {firstLoad && refreshing ? (
-        <div style={{ padding: "60px 0", textAlign: "center", color: "#999", fontSize: 14 }}>{t("cal_loading")}</div>
+        <div style={{ padding: "60px 0", textAlign: "center", color: "var(--text-muted, #999)", fontSize: 14 }}>{t("cal_loading")}</div>
       ) : error && allEvents.length === 0 ? (
-        <div style={{ background: "#FFF1F2", border: "1px solid #FECDD3", color: "#BE123C", borderRadius: 12, padding: "14px 16px", fontSize: 13 }}>
+        <div style={{ background: "var(--danger-bg, #FFF1F2)", border: "1px solid var(--danger-border, #FECDD3)", color: "var(--danger, #BE123C)", borderRadius: 12, padding: "14px 16px", fontSize: 13 }}>
           {t("cal_not_connected")}
         </div>
       ) : (
       <>
         {error && (
-          <div style={{ background: "#FFF7ED", border: "1px solid #FED7AA", color: "#9A3412", borderRadius: 10, padding: "10px 14px", fontSize: 12, marginBottom: 12 }}>
+          <div style={{ background: "var(--warn-bg, #FFF7ED)", border: "1px solid var(--warn-border, #FED7AA)", color: "var(--warn, #9A3412)", borderRadius: 10, padding: "10px 14px", fontSize: 12, marginBottom: 12 }}>
             {t("cal_not_connected")} {t("cal_showing_cached")}
           </div>
         )}
         {calErrors.length > 0 && (
-          <div style={{ background: "#FFF7ED", border: "1px solid #FED7AA", color: "#9A3412", borderRadius: 10, padding: "10px 14px", fontSize: 12, marginBottom: 12 }}>
+          <div style={{ background: "var(--warn-bg, #FFF7ED)", border: "1px solid var(--warn-border, #FED7AA)", color: "var(--warn, #9A3412)", borderRadius: 10, padding: "10px 14px", fontSize: 12, marginBottom: 12 }}>
             ⚠️ {t("cal_partial")} {calErrors.map((e) => e.calendarId).join(", ")}
           </div>
         )}
@@ -194,7 +194,7 @@ function MonthGrid({ anchor, byDay, todayKey, onEvent, onCreate }) {
   return (
     <div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(7,1fr)", gap: 4, marginBottom: 6 }}>
-        {weekdaysShort().map((d) => <div key={d} style={{ fontSize: 11, color: "#AAA", fontWeight: 700, textAlign: "center" }}>{d}</div>)}
+        {weekdaysShort().map((d) => <div key={d} style={{ fontSize: 11, color: "var(--text-faint, #AAA)", fontWeight: 700, textAlign: "center" }}>{d}</div>)}
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(7,1fr)", gap: 4 }}>
         {cells.map((d, i) => {
@@ -204,14 +204,14 @@ function MonthGrid({ anchor, byDay, todayKey, onEvent, onCreate }) {
           const isToday = key === todayKey;
           return (
             <div key={i} onClick={() => onCreate(d)} style={{
-              minHeight: 96, border: "1px solid #F0F0F0", borderRadius: 8, padding: 5,
-              background: inMonth ? "white" : "#FAFAF9", cursor: "pointer", overflow: "hidden",
+              minHeight: 96, border: "1px solid var(--border-soft, #F0F0F0)", borderRadius: 8, padding: 5,
+              background: inMonth ? "var(--surface, white)" : "var(--surface-2, #FAFAF9)", cursor: "pointer", overflow: "hidden",
             }}>
               <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 2 }}>
-                <span style={{ fontSize: 12, fontWeight: isToday ? 700 : 500, color: isToday ? "white" : inMonth ? "#333" : "#BBB", background: isToday ? "#111" : "transparent", borderRadius: "50%", width: 20, height: 20, display: "flex", alignItems: "center", justifyContent: "center" }}>{d.getDate()}</span>
+                <span style={{ fontSize: 12, fontWeight: isToday ? 700 : 500, color: isToday ? "var(--btn-primary-text, white)" : inMonth ? "var(--text-muted, #333)" : "var(--text-faint, #BBB)", background: isToday ? "var(--btn-primary-bg, #111)" : "transparent", borderRadius: "50%", width: 20, height: 20, display: "flex", alignItems: "center", justifyContent: "center" }}>{d.getDate()}</span>
               </div>
               {evs.slice(0, 3).map((ev) => <EventChip key={ev.id} ev={ev} onClick={onEvent} compact />)}
-              {evs.length > 3 && <div style={{ fontSize: 10, color: "#888", fontWeight: 600, paddingLeft: 2 }}>+{evs.length - 3} {t("cal_more")}</div>}
+              {evs.length > 3 && <div style={{ fontSize: 10, color: "var(--text-muted, #888)", fontWeight: 600, paddingLeft: 2 }}>+{evs.length - 3} {t("cal_more")}</div>}
             </div>
           );
         })}
@@ -277,8 +277,8 @@ function WeekGrid({ anchor, byDay, todayKey, onEvent, onCreate }) {
             const allDayEvs = (byDay[key] || []).filter((e) => e.allDay);
             return (
               <div key={i} style={{ textAlign: "center" }}>
-                <div style={{ fontSize: 11, color: "#AAA", fontWeight: 700 }}>{weekdaysShort()[i]}</div>
-                <div style={{ fontSize: 14, fontWeight: 700, color: isToday ? "white" : "#333", background: isToday ? "#111" : "transparent", borderRadius: "50%", width: 24, height: 24, lineHeight: "24px", margin: "2px auto 4px" }}>{d.getDate()}</div>
+                <div style={{ fontSize: 11, color: "var(--text-faint, #AAA)", fontWeight: 700 }}>{weekdaysShort()[i]}</div>
+                <div style={{ fontSize: 14, fontWeight: 700, color: isToday ? "var(--btn-primary-text, white)" : "var(--text-muted, #333)", background: isToday ? "var(--btn-primary-bg, #111)" : "transparent", borderRadius: "50%", width: 24, height: 24, lineHeight: "24px", margin: "2px auto 4px" }}>{d.getDate()}</div>
                 {allDayEvs.map((ev) => <EventChip key={ev.id} ev={ev} onClick={onEvent} compact />)}
               </div>
             );
@@ -287,14 +287,14 @@ function WeekGrid({ anchor, byDay, todayKey, onEvent, onCreate }) {
         {/* Time grid */}
         <div style={{ display: "grid", gridTemplateColumns: "48px repeat(7,1fr)", gap: 4 }}>
           <div>
-            {hours.map((h) => <div key={h} style={{ height: HOUR_H, fontSize: 10, color: "#BBB", textAlign: "right", paddingRight: 6, transform: "translateY(-6px)" }}>{h}:00</div>)}
+            {hours.map((h) => <div key={h} style={{ height: HOUR_H, fontSize: 10, color: "var(--text-faint, #BBB)", textAlign: "right", paddingRight: 6, transform: "translateY(-6px)" }}>{h}:00</div>)}
           </div>
           {days.map((d, i) => {
             const key = ymd(d);
             const timed = (byDay[key] || []).filter((e) => !e.allDay);
             const layout = layoutTimed(timed); // side-by-side columns for overlaps
             return (
-              <div key={i} onClick={() => onCreate(new Date(d.getFullYear(), d.getMonth(), d.getDate(), 10))} style={{ position: "relative", height: gridH, border: "1px solid #F0F0F0", borderRadius: 6, background: `repeating-linear-gradient(#fff, #fff ${HOUR_H - 1}px, #F3F3F1 ${HOUR_H - 1}px, #F3F3F1 ${HOUR_H}px)`, cursor: "pointer" }}>
+              <div key={i} onClick={() => onCreate(new Date(d.getFullYear(), d.getMonth(), d.getDate(), 10))} style={{ position: "relative", height: gridH, border: "1px solid var(--border-soft, #F0F0F0)", borderRadius: 6, background: `repeating-linear-gradient(var(--surface, #fff), var(--surface, #fff) ${HOUR_H - 1}px, var(--border-soft, #F3F3F1) ${HOUR_H - 1}px, var(--border-soft, #F3F3F1) ${HOUR_H}px)`, cursor: "pointer" }}>
                 {timed.map((ev) => {
                   const { top, height } = pos(ev);
                   const { col, cols } = layout.get(ev.id) || { col: 0, cols: 1 };
@@ -327,7 +327,7 @@ function MobileMonth({ anchor, byDay, todayKey, selectedDay, setSelectedDay, onE
   return (
     <div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(7,1fr)", gap: 2, marginBottom: 4 }}>
-        {weekdaysShort().map((d) => <div key={d} style={{ fontSize: 10, color: "#AAA", fontWeight: 700, textAlign: "center" }}>{d}</div>)}
+        {weekdaysShort().map((d) => <div key={d} style={{ fontSize: 10, color: "var(--text-faint, #AAA)", fontWeight: 700, textAlign: "center" }}>{d}</div>)}
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(7,1fr)", gap: 2 }}>
         {cells.map((d, i) => {
@@ -337,8 +337,8 @@ function MobileMonth({ anchor, byDay, todayKey, selectedDay, setSelectedDay, onE
           const isToday = key === todayKey;
           const isSel = key === selectedDay;
           return (
-            <div key={i} onClick={() => setSelectedDay(key)} style={{ aspectRatio: "1", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", borderRadius: 8, cursor: "pointer", background: isSel ? "#F0EDE6" : "transparent", position: "relative" }}>
-              <span style={{ fontSize: 13, fontWeight: isToday ? 700 : 500, color: isToday ? "white" : inMonth ? "#333" : "#CCC", background: isToday ? "#111" : "transparent", borderRadius: "50%", width: 24, height: 24, display: "flex", alignItems: "center", justifyContent: "center" }}>{d.getDate()}</span>
+            <div key={i} onClick={() => setSelectedDay(key)} style={{ aspectRatio: "1", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", borderRadius: 8, cursor: "pointer", background: isSel ? "var(--surface-2, #F0EDE6)" : "transparent", position: "relative" }}>
+              <span style={{ fontSize: 13, fontWeight: isToday ? 700 : 500, color: isToday ? "var(--btn-primary-text, white)" : inMonth ? "var(--text-muted, #333)" : "var(--text-ghost, #CCC)", background: isToday ? "var(--btn-primary-bg, #111)" : "transparent", borderRadius: "50%", width: 24, height: 24, display: "flex", alignItems: "center", justifyContent: "center" }}>{d.getDate()}</span>
               {evs.length > 0 && !isToday && <span style={{ width: 5, height: 5, borderRadius: "50%", background: GOLD, position: "absolute", bottom: 4 }} />}
             </div>
           );
@@ -346,21 +346,21 @@ function MobileMonth({ anchor, byDay, todayKey, selectedDay, setSelectedDay, onE
       </div>
 
       {/* Agenda for the selected day */}
-      <div style={{ marginTop: 16, borderTop: "1px solid #F0F0F0", paddingTop: 14 }}>
+      <div style={{ marginTop: 16, borderTop: "1px solid var(--border-soft, #F0F0F0)", paddingTop: 14 }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
-          <p style={{ fontSize: 13, fontWeight: 700, color: "#111", margin: 0, textTransform: "capitalize" }}>{selDate.toLocaleDateString(t("date_locale"), { weekday: "long", day: "numeric", month: "long" })}</p>
-          <button onClick={() => onCreate(selDate)} style={{ background: "#111", color: "white", border: "none", borderRadius: 8, padding: "5px 10px", fontSize: 12, fontWeight: 600, cursor: "pointer" }}>{t("cal_new_event_short")}</button>
+          <p style={{ fontSize: 13, fontWeight: 700, color: "var(--text, #111)", margin: 0, textTransform: "capitalize" }}>{selDate.toLocaleDateString(t("date_locale"), { weekday: "long", day: "numeric", month: "long" })}</p>
+          <button onClick={() => onCreate(selDate)} style={{ background: "var(--btn-primary-bg, #111)", color: "var(--btn-primary-text, white)", border: "none", borderRadius: 8, padding: "5px 10px", fontSize: 12, fontWeight: 600, cursor: "pointer" }}>{t("cal_new_event_short")}</button>
         </div>
         {dayEvents.length === 0 ? (
-          <p style={{ fontSize: 13, color: "#BBB", textAlign: "center", padding: "20px 0", margin: 0 }}>{t("cal_no_events")}</p>
+          <p style={{ fontSize: 13, color: "var(--text-faint, #BBB)", textAlign: "center", padding: "20px 0", margin: 0 }}>{t("cal_no_events")}</p>
         ) : (
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
             {dayEvents.map((ev) => (
-              <div key={ev.id} onClick={() => onEvent(ev)} style={{ display: "flex", gap: 12, alignItems: "center", padding: "10px 12px", background: "#F8F7F4", border: "1px solid #EBEBEB", borderLeft: `3px solid ${accentFor(ev)}`, borderRadius: 10, cursor: "pointer" }}>
+              <div key={ev.id} onClick={() => onEvent(ev)} style={{ display: "flex", gap: 12, alignItems: "center", padding: "10px 12px", background: "var(--surface-2, #F8F7F4)", border: "1px solid var(--border, #EBEBEB)", borderLeft: `3px solid ${accentFor(ev)}`, borderRadius: 10, cursor: "pointer" }}>
                 <span style={{ fontSize: 12, fontWeight: 700, color: accentFor(ev), minWidth: 52 }}>{timeLabel(ev)}</span>
                 <div style={{ minWidth: 0 }}>
-                  <p style={{ fontSize: 14, fontWeight: 600, color: "#111", margin: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{eventTitle(ev)}</p>
-                  {ev.location && <p style={{ fontSize: 11, color: "#888", margin: "2px 0 0" }}>📍 {ev.location}</p>}
+                  <p style={{ fontSize: 14, fontWeight: 600, color: "var(--text, #111)", margin: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{eventTitle(ev)}</p>
+                  {ev.location && <p style={{ fontSize: 11, color: "var(--text-muted, #888)", margin: "2px 0 0" }}>📍 {ev.location}</p>}
                 </div>
               </div>
             ))}
