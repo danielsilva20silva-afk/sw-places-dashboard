@@ -14,23 +14,23 @@ export default function QuickActions({ lead, size = 32 }) {
 
   // No valid contact — subtle disabled placeholder, never a broken button
   if (!phoneOk && !emailOk) {
-    return <span style={{ fontSize: 12, color: "#CCC" }}>—</span>;
+    return <span style={{ fontSize: 12, color: "var(--text-ghost, #CCC)" }}>—</span>;
   }
 
   return (
     <div style={{ display: "flex", gap: 6 }}>
       {phoneOk && (
         <a href={`tel:${lead.phone}`} onClick={e => e.stopPropagation()} title={t("act_call")}
-          style={{ ...btnBase, background: "#F0FDF4", border: "1px solid #BBF7D0" }}>📞</a>
+          style={{ ...btnBase, background: "var(--ok-bg, #F0FDF4)", border: "1px solid var(--ok-border, #BBF7D0)" }}>📞</a>
       )}
       {phoneOk && (
         <a href={`https://wa.me/${lead.phone.replace(/[^0-9]/g, "")}`} target="_blank" rel="noreferrer"
           onClick={e => e.stopPropagation()} title={t("act_whatsapp")}
-          style={{ ...btnBase, background: "#F0FDF4", border: "1px solid #BBF7D0" }}>💬</a>
+          style={{ ...btnBase, background: "var(--ok-bg, #F0FDF4)", border: "1px solid var(--ok-border, #BBF7D0)" }}>💬</a>
       )}
       {emailOk && (
         <a href={emailHref(lead.email)} {...(emailOpensNewTab ? { target: "_blank", rel: "noopener noreferrer" } : {})} onClick={e => e.stopPropagation()} title={t("act_email")}
-          style={{ ...btnBase, background: "#EFF6FF", border: "1px solid #BFDBFE" }}>✉️</a>
+          style={{ ...btnBase, background: "var(--info-bg, #EFF6FF)", border: "1px solid var(--info-border, #BFDBFE)" }}>✉️</a>
       )}
     </div>
   );

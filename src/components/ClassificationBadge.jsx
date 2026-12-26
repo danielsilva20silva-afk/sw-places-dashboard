@@ -1,4 +1,5 @@
 import { CLASSIFICATION_CONFIG } from "../constants";
+import { solidChipStyle, hollowChipStyle } from "../themeColors";
 import { t } from "../labels";
 
 // Compact colored A/B/C pill for lead rows. Renders nothing when unset, so it can
@@ -17,9 +18,7 @@ export default function ClassificationBadge({ value, suggested }) {
       display: "inline-flex", alignItems: "center", justifyContent: "center",
       minWidth: 18, height: 18, padding: "0 5px", borderRadius: 5,
       fontSize: 11, fontWeight: 700, lineHeight: 1,
-      background: isSuggest ? "transparent" : c.bg,
-      color: c.text,
-      border: `1px ${isSuggest ? "dashed" : "solid"} ${c.border}`,
+      ...(isSuggest ? { background: "transparent", ...hollowChipStyle(c) } : solidChipStyle(c)),
       opacity: isSuggest ? 0.9 : 1,
       flexShrink: 0,
     }}>{key}</span>

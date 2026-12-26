@@ -62,25 +62,25 @@ export default function StatusDropdown({ status, onChange, compact }) {
         ...(compact ? { maxWidth: "100%", minWidth: 0 } : null),
       }}>
         <StatusPill status={status} small compact={compact} />
-        <span style={{ fontSize: 9, color: "#AAA", flexShrink: 0 }}>▾</span>
+        <span style={{ fontSize: 9, color: "var(--text-faint, #AAA)", flexShrink: 0 }}>▾</span>
       </button>
       {open && coords && createPortal(
         <div ref={menuRef} onClick={e => e.stopPropagation()} style={{
           position: "fixed", top: coords.top, left: coords.left, zIndex: 1000,
-          background: "white", borderRadius: 12, width: MENU_WIDTH,
-          boxShadow: "0 8px 32px rgba(0,0,0,0.12)", border: "1px solid #F0F0F0",
+          background: "var(--pop-bg, white)", borderRadius: 12, width: MENU_WIDTH,
+          boxShadow: "var(--shadow-pop, 0 8px 32px rgba(0,0,0,0.12))", border: "1px solid var(--border, #F0F0F0)",
           overflow: "hidden",
         }}>
           {STATUSES.map(s => (
             <button key={s} onClick={e => { e.stopPropagation(); onChange(s); setOpen(false); }} style={{
               display: "flex", alignItems: "center", gap: 8, width: "100%",
               padding: "9px 14px", border: "none",
-              background: s === status ? "#F8F7F4" : "white",
+              background: s === status ? "var(--surface-2, #F8F7F4)" : "transparent",
               cursor: "pointer", textAlign: "left", fontSize: 13,
-              fontWeight: s === status ? 600 : 400, color: "#111",
+              fontWeight: s === status ? 600 : 400, color: "var(--text, #111)",
             }}
-              onMouseEnter={e => e.currentTarget.style.background = "#F8F7F4"}
-              onMouseLeave={e => e.currentTarget.style.background = s === status ? "#F8F7F4" : "white"}
+              onMouseEnter={e => e.currentTarget.style.background = "var(--surface-2, #F8F7F4)"}
+              onMouseLeave={e => e.currentTarget.style.background = s === status ? "var(--surface-2, #F8F7F4)" : "transparent"}
             >
               <span style={{ width: 8, height: 8, borderRadius: "50%", background: STATUS_CONFIG[s]?.dot || "#999", flexShrink: 0 }} />
               {s}

@@ -26,6 +26,7 @@
   /* Header / top chrome (glass, blurred) */
   --header-bg: rgba(12,11,10,0.82);
   --header-border: rgba(255,255,255,0.08);
+  --header-blur: saturate(140%) blur(14px);
 
   /* Surfaces — glass cards/rows (semi-transparent solids, no blur) */
   --surface: rgba(255,255,255,0.045);
@@ -57,6 +58,10 @@
   --accent-contrast: #1B1407;   /* text on a gold fill */
   --accent-tint: rgba(201,169,110,0.14);
   --accent-tint-strong: rgba(201,169,110,0.22);
+
+  /* Primary (black-on-light → gold-on-dark) solid button */
+  --btn-primary-bg: var(--accent);
+  --btn-primary-text: var(--accent-contrast);
 
   /* Shadows / radii */
   --shadow-card: 0 14px 44px rgba(0,0,0,0.42);

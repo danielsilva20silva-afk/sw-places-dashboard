@@ -18,13 +18,13 @@ export default function LeadMeta({ lead }) {
         // the source badge/actions off-row on narrow screens (minWidth:0 lets the
         // flex item shrink below its content width so the ellipsis engages).
         <span title={meta} style={{
-          fontSize: 12, color: "#888", whiteSpace: "nowrap",
+          fontSize: 12, color: "var(--text-muted, #888)", whiteSpace: "nowrap",
           minWidth: 0, maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis",
         }}>{meta}</span>
       )}
       {source && (
         <span title={source} style={{
-          fontSize: 10, fontWeight: 600, color: "#8A6D2F", background: GOLD + "22",
+          fontSize: 10, fontWeight: 600, color: "var(--accent, #8A6D2F)", background: GOLD + "22",
           borderRadius: 4, padding: "1px 6px", whiteSpace: "nowrap",
           // Long sources (e.g. "Meta Ads · …") truncate instead of overflowing
           // the row and colliding with the status badge / action buttons.
@@ -33,8 +33,8 @@ export default function LeadMeta({ lead }) {
           minWidth: 0, maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis", boxSizing: "border-box",
         }}>{source}</span>
       )}
-      {(meta || source) && <span style={{ color: "#DDD", fontSize: 10 }}>•</span>}
-      <span style={{ fontSize: 12, color: "#CCC" }}>{leadWhen(lead)}</span>
+      {(meta || source) && <span style={{ color: "var(--text-ghost, #DDD)", fontSize: 10 }}>•</span>}
+      <span style={{ fontSize: 12, color: "var(--text-faint, #CCC)" }}>{leadWhen(lead)}</span>
     </div>
   );
 }

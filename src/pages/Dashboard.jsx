@@ -653,13 +653,13 @@ export default function Dashboard({ onLogout }) {
 
   // Notifications panel: full-width sheet on mobile (never clipped), anchored dropdown on desktop
   const notifPanelStyle = isMobile
-    ? { position: "fixed", top: "calc(60px + env(safe-area-inset-top))", left: 12, right: 12, zIndex: 200, background: "white", borderRadius: 16, overflow: "hidden", boxShadow: "0 12px 48px rgba(0,0,0,0.15), 0 0 0 1px rgba(0,0,0,0.06)" }
-    : { position: "absolute", top: "calc(100% + 10px)", right: 0, zIndex: 200, background: "white", borderRadius: 16, width: 320, overflow: "hidden", boxShadow: "0 12px 48px rgba(0,0,0,0.15), 0 0 0 1px rgba(0,0,0,0.06)" };
+    ? { position: "fixed", top: "calc(60px + env(safe-area-inset-top))", left: 12, right: 12, zIndex: 200, background: "var(--pop-bg, white)", border: "1px solid var(--border, transparent)", borderRadius: 16, overflow: "hidden", boxShadow: "var(--shadow-pop, 0 12px 48px rgba(0,0,0,0.15), 0 0 0 1px rgba(0,0,0,0.06))" }
+    : { position: "absolute", top: "calc(100% + 10px)", right: 0, zIndex: 200, background: "var(--pop-bg, white)", border: "1px solid var(--border, transparent)", borderRadius: 16, width: 320, overflow: "hidden", boxShadow: "var(--shadow-pop, 0 12px 48px rgba(0,0,0,0.15), 0 0 0 1px rgba(0,0,0,0.06))" };
 
   return (
-    <div style={{ fontFamily: "'Inter', -apple-system, sans-serif", background: "#F4F4F2", minHeight: "100vh", maxWidth: "100%", overflowX: "hidden" }}>
+    <div style={{ fontFamily: "'Inter', -apple-system, sans-serif", background: "var(--app-bg, #F4F4F2)", backgroundImage: "var(--app-bg-image, none)", backgroundAttachment: "fixed", color: "var(--text, inherit)", minHeight: "100vh", maxWidth: "100%", overflowX: "hidden" }}>
       {/* Header */}
-      <div style={{ background: "#111", position: "sticky", top: 0, zIndex: 40, paddingTop: "env(safe-area-inset-top)" }}>
+      <div style={{ background: "var(--header-bg, #111)", borderBottom: "1px solid var(--header-border, transparent)", backdropFilter: "var(--header-blur, none)", WebkitBackdropFilter: "var(--header-blur, none)", position: "sticky", top: 0, zIndex: 40, paddingTop: "env(safe-area-inset-top)" }}>
         <div style={{ maxWidth: 1200, margin: "0 auto", padding: "0 calc(16px + env(safe-area-inset-right)) 0 calc(16px + env(safe-area-inset-left))", display: "flex", alignItems: "center", justifyContent: "space-between", height: 54 }}>
           <div onClick={() => setActiveTab("dashboard")} title="Ir para o Dashboard"
             onMouseEnter={e => e.currentTarget.style.opacity = "0.75"}
@@ -699,17 +699,17 @@ export default function Dashboard({ onLogout }) {
 
             {notifOpen && (
               <div style={notifPanelStyle}>
-                <div style={{ padding: "16px 18px 12px", borderBottom: "1px solid #F0F0F0", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <p style={{ fontSize: 14, fontWeight: 700, color: "#111", margin: 0 }}>{t("notif_title")}</p>
-                  <span style={{ fontSize: 11, color: "#888" }}>{newLeads.length + upcomingMeetings.length} {t("notif_new_suffix")}</span>
+                <div style={{ padding: "16px 18px 12px", borderBottom: "1px solid var(--border-soft, #F0F0F0)", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <p style={{ fontSize: 14, fontWeight: 700, color: "var(--text, #111)", margin: 0 }}>{t("notif_title")}</p>
+                  <span style={{ fontSize: 11, color: "var(--text-muted, #888)" }}>{newLeads.length + upcomingMeetings.length} {t("notif_new_suffix")}</span>
                 </div>
 
                 {/* New leads */}
                 {newLeads.length > 0 && (
                   <div>
                     <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "12px 18px 6px" }}>
-                      <p style={{ fontSize: 10, color: "#AAA", textTransform: "uppercase", letterSpacing: "0.5px", fontWeight: 600, margin: 0 }}>{t("notif_new_leads")}</p>
-                      <button onClick={markAllSeen} style={{ fontSize: 11, color: "#888", cursor: "pointer", background: "none", border: "none", padding: 0 }}>{t("notif_mark_all")}</button>
+                      <p style={{ fontSize: 10, color: "var(--text-faint, #AAA)", textTransform: "uppercase", letterSpacing: "0.5px", fontWeight: 600, margin: 0 }}>{t("notif_new_leads")}</p>
+                      <button onClick={markAllSeen} style={{ fontSize: 11, color: "var(--text-muted, #888)", cursor: "pointer", background: "none", border: "none", padding: 0 }}>{t("notif_mark_all")}</button>
                     </div>
                     <div style={{ maxHeight: 280, overflowY: "auto" }}>
                       {newLeads.map(lead => {
@@ -719,16 +719,16 @@ export default function Dashboard({ onLogout }) {
                             display: "flex", alignItems: "center", gap: 10, padding: "10px 18px",
                             cursor: "pointer", transition: "background 0.1s",
                           }}
-                            onMouseEnter={e => e.currentTarget.style.background = "#FAFAFA"}
+                            onMouseEnter={e => e.currentTarget.style.background = "var(--surface-hover, #FAFAFA)"}
                             onMouseLeave={e => e.currentTarget.style.background = "transparent"}
                           >
-                            <span style={{ width: 6, height: 6, borderRadius: "50%", background: unread ? "#3B82F6" : "transparent", flexShrink: 0 }} />
+                            <span style={{ width: 6, height: 6, borderRadius: "50%", background: unread ? "var(--info, #3B82F6)" : "transparent", flexShrink: 0 }} />
                             <Avatar name={lead.name} size={32} />
                             <div style={{ flex: 1, minWidth: 0 }}>
-                              <p style={{ fontSize: 13, fontWeight: unread ? 700 : 400, color: unread ? "#111" : "#555", margin: 0 }}>{lead.name}</p>
-                              <p style={{ fontSize: 11, color: "#888", margin: "2px 0 0" }}>{lead.budget} · {lead.intention}</p>
+                              <p style={{ fontSize: 13, fontWeight: unread ? 700 : 400, color: unread ? "var(--text, #111)" : "var(--text-muted, #555)", margin: 0 }}>{lead.name}</p>
+                              <p style={{ fontSize: 11, color: "var(--text-muted, #888)", margin: "2px 0 0" }}>{lead.budget} · {lead.intention}</p>
                             </div>
-                            <span style={{ fontSize: 11, color: "#CCC", flexShrink: 0 }}>{relDate(lead.date)}</span>
+                            <span style={{ fontSize: 11, color: "var(--text-ghost, #CCC)", flexShrink: 0 }}>{relDate(lead.date)}</span>
                           </div>
                         );
                       })}
@@ -738,8 +738,8 @@ export default function Dashboard({ onLogout }) {
 
                 {/* Upcoming meetings */}
                 {upcomingMeetings.length > 0 && (
-                  <div style={{ borderTop: newLeads.length > 0 ? "1px solid #F5F5F5" : "none" }}>
-                    <p style={{ fontSize: 10, color: "#AAA", textTransform: "uppercase", letterSpacing: "0.5px", fontWeight: 600, padding: "12px 18px 6px", margin: 0 }}>{t("notif_upcoming")}</p>
+                  <div style={{ borderTop: newLeads.length > 0 ? "1px solid var(--border-soft, #F5F5F5)" : "none" }}>
+                    <p style={{ fontSize: 10, color: "var(--text-faint, #AAA)", textTransform: "uppercase", letterSpacing: "0.5px", fontWeight: 600, padding: "12px 18px 6px", margin: 0 }}>{t("notif_upcoming")}</p>
                     {upcomingMeetings.map(m => {
                       const sd = m.allDay ? new Date(m.start + "T00:00") : new Date(m.start);
                       const when = m.allDay ? t("notif_allday") : sd.toLocaleTimeString(t("date_locale"), { hour: "2-digit", minute: "2-digit" });
@@ -751,8 +751,8 @@ export default function Dashboard({ onLogout }) {
                             <span style={{ fontSize: 8, color: GOLD, textTransform: "uppercase" }}>{mon}</span>
                           </div>
                           <div style={{ minWidth: 0 }}>
-                            <p style={{ fontSize: 13, fontWeight: 600, color: "#111", margin: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{eventTitle(m)}</p>
-                            <p style={{ fontSize: 11, color: "#888", margin: "2px 0 0" }}>{when}{m.location ? ` · ${m.location}` : ""}</p>
+                            <p style={{ fontSize: 13, fontWeight: 600, color: "var(--text, #111)", margin: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{eventTitle(m)}</p>
+                            <p style={{ fontSize: 11, color: "var(--text-muted, #888)", margin: "2px 0 0" }}>{when}{m.location ? ` · ${m.location}` : ""}</p>
                           </div>
                         </div>
                       );
@@ -762,16 +762,16 @@ export default function Dashboard({ onLogout }) {
 
                 {/* Not contacted warning */}
                 {notContacted.length > 0 && (
-                  <div style={{ borderTop: "1px solid #F5F5F5", padding: "12px 18px", background: "#FFFBEB" }}>
-                    <p style={{ fontSize: 12, color: "#92400E", margin: 0, fontWeight: 500 }}>
+                  <div style={{ borderTop: "1px solid var(--border-soft, #F5F5F5)", padding: "12px 18px", background: "var(--warn-bg, #FFFBEB)" }}>
+                    <p style={{ fontSize: 12, color: "var(--warn, #92400E)", margin: 0, fontWeight: 500 }}>
                       ⚠️ {notContacted.length} lead{notContacted.length > 1 ? "s" : ""} {t("notif_stale_suffix")}
                     </p>
                   </div>
                 )}
 
-                <div style={{ padding: "12px 18px", borderTop: "1px solid #F0F0F0" }}>
+                <div style={{ padding: "12px 18px", borderTop: "1px solid var(--border-soft, #F0F0F0)" }}>
                   <button onClick={() => { setActiveTab("leads"); setNotifOpen(false); }} style={{
-                    width: "100%", background: "#111", color: "white", border: "none",
+                    width: "100%", background: "var(--btn-primary-bg, #111)", color: "var(--btn-primary-text, white)", border: "none",
                     borderRadius: 10, padding: "10px", fontSize: 13, fontWeight: 600, cursor: "pointer",
                   }}>{t("notif_view_all")}</button>
                 </div>
@@ -796,23 +796,23 @@ export default function Dashboard({ onLogout }) {
                 {menuOpen && (
                   <div style={{
                     position: "absolute", top: "calc(100% + 10px)", right: 0, zIndex: 200,
-                    background: "white", borderRadius: 14, width: 200, overflow: "hidden",
-                    boxShadow: "0 12px 48px rgba(0,0,0,0.15), 0 0 0 1px rgba(0,0,0,0.06)",
+                    background: "var(--pop-bg, white)", border: "1px solid var(--border, transparent)", borderRadius: 14, width: 200, overflow: "hidden",
+                    boxShadow: "var(--shadow-pop, 0 12px 48px rgba(0,0,0,0.15), 0 0 0 1px rgba(0,0,0,0.06))",
                   }}>
                     {tabs.map(([tab, label]) => (
                       <button key={tab} onClick={() => { setActiveTab(tab); setMenuOpen(false); }} style={{
                         display: "block", width: "100%", textAlign: "left", padding: "12px 16px",
                         border: "none", cursor: "pointer", fontSize: 14,
-                        background: shownTab ===tab ? "#F8F7F4" : "white",
-                        color: shownTab ===tab ? "#111" : "#555",
+                        background: shownTab ===tab ? "var(--surface-2, #F8F7F4)" : "transparent",
+                        color: shownTab ===tab ? "var(--text, #111)" : "var(--text-muted, #555)",
                         fontWeight: shownTab ===tab ? 600 : 500,
                         borderLeft: `3px solid ${shownTab ===tab ? GOLD : "transparent"}`,
                       }}>{label}</button>
                     ))}
                     <button onClick={() => { setMenuOpen(false); onLogout(); }} style={{
                       display: "block", width: "100%", textAlign: "left", padding: "12px 16px",
-                      border: "none", borderTop: "1px solid #F0F0F0", background: "white",
-                      color: "#DC2626", fontSize: 14, fontWeight: 500, cursor: "pointer",
+                      border: "none", borderTop: "1px solid var(--border-soft, #F0F0F0)", background: "transparent",
+                      color: "var(--danger, #DC2626)", fontSize: 14, fontWeight: 500, cursor: "pointer",
                     }}>{t("logout")}</button>
                   </div>
                 )}
@@ -825,7 +825,7 @@ export default function Dashboard({ onLogout }) {
       <div style={{ maxWidth: 1200, margin: "0 auto", padding: "24px calc(16px + env(safe-area-inset-right)) calc(48px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left))" }}>
 
         {loading && (
-          <div style={{ padding: "80px 0", textAlign: "center", color: "#999", fontSize: 14 }}>{t("loading_leads")}</div>
+          <div style={{ padding: "80px 0", textAlign: "center", color: "var(--text-faint, #999)", fontSize: 14 }}>{t("loading_leads")}</div>
         )}
 
         {!loading && (
@@ -924,8 +924,8 @@ export default function Dashboard({ onLogout }) {
           position: "fixed", left: "50%", transform: "translateX(-50%)",
           bottom: "calc(20px + env(safe-area-inset-bottom))", zIndex: 300,
           display: "flex", alignItems: "center", gap: 14,
-          background: "#111", color: "white", borderRadius: 12,
-          padding: "12px 16px", boxShadow: "0 10px 40px rgba(0,0,0,0.28)",
+          background: "var(--pop-bg, #111)", color: "var(--text-strong, white)", border: "1px solid var(--border, transparent)", borderRadius: 12,
+          padding: "12px 16px", boxShadow: "var(--shadow-pop, 0 10px 40px rgba(0,0,0,0.28))",
           fontSize: 13, maxWidth: "calc(100vw - 32px)",
         }}>
           <span>{t("fu_downgraded").replaceAll("{to}", downgradeToast.to).replaceAll("{n}", downgradeToast.attempts)}</span>
