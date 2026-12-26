@@ -3,10 +3,10 @@ import { t } from "../labels";
 import { branding } from "../config";
 import { scheduleFollowUp } from "../api";
 
-const fieldLabel = { fontSize: 10, color: "#888", textTransform: "uppercase", letterSpacing: "0.5px", margin: "0 0 5px" };
+const fieldLabel = { fontSize: 10, color: "var(--text-muted, #888)", textTransform: "uppercase", letterSpacing: "0.5px", margin: "0 0 5px" };
 const fieldInput = {
-  width: "100%", boxSizing: "border-box", border: "1px solid #E5E5E5", borderRadius: 10,
-  padding: "9px 12px", fontSize: 13, color: "#111", background: "white", outline: "none", fontFamily: "inherit",
+  width: "100%", boxSizing: "border-box", border: "1px solid var(--border, #E5E5E5)", borderRadius: 10,
+  padding: "9px 12px", fontSize: 13, color: "var(--text, #111)", background: "var(--surface-2, white)", outline: "none", fontFamily: "inherit",
 };
 
 // Default the picker to tomorrow 10:00 (browser-local calendar date; the server
@@ -55,7 +55,7 @@ export default function FollowUpScheduler({ lead, onScheduled }) {
 
   return (
     <div>
-      <p style={{ fontSize: 10, color: "#888", textTransform: "uppercase", letterSpacing: "0.5px", margin: "0 0 10px" }}>{t("fu_title")}</p>
+      <p style={{ fontSize: 10, color: "var(--text-muted, #888)", textTransform: "uppercase", letterSpacing: "0.5px", margin: "0 0 10px" }}>{t("fu_title")}</p>
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 10 }}>
         <div>
           <p style={fieldLabel}>{t("fu_date")}</p>
@@ -75,7 +75,7 @@ export default function FollowUpScheduler({ lead, onScheduled }) {
         onClick={submit}
         disabled={busy || !date || !time}
         style={{
-          background: brand, color: "white", border: "none", borderRadius: 10,
+          background: brand, color: "var(--btn-primary-text, white)", border: "none", borderRadius: 10,
           padding: "10px 16px", fontSize: 13, fontWeight: 600,
           cursor: busy || !date || !time ? "not-allowed" : "pointer",
           opacity: busy || !date || !time ? 0.6 : 1,
@@ -84,7 +84,7 @@ export default function FollowUpScheduler({ lead, onScheduled }) {
         {busy ? t("fu_scheduling") : t("fu_confirm")}
       </button>
       {msg && (
-        <p style={{ margin: "10px 0 0", fontSize: 12, fontWeight: 500, color: state === "error" ? "#BE123C" : "#15803D" }}>
+        <p style={{ margin: "10px 0 0", fontSize: 12, fontWeight: 500, color: state === "error" ? "var(--danger, #BE123C)" : "var(--ok, #15803D)" }}>
           {state === "error" ? "⚠️ " : "✓ "}{msg}
         </p>
       )}

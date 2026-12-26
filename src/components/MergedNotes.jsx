@@ -10,10 +10,10 @@ import { parseNotes, formatStampDisplay } from "../notesFormat";
 // touch secondary records) via onAppend. Per-entry edit/delete is intentionally
 // not offered in merged view — unmerge to edit a specific record's notes.
 
-const label = { fontSize: 10, color: "#888", textTransform: "uppercase", letterSpacing: "0.5px", margin: "0 0 8px" };
+const label = { fontSize: 10, color: "var(--text-muted, #888)", textTransform: "uppercase", letterSpacing: "0.5px", margin: "0 0 8px" };
 const areaStyle = {
-  width: "100%", boxSizing: "border-box", border: "1px solid #E5E5E5", borderRadius: 10,
-  padding: "10px 12px", fontSize: 13, color: "#111", resize: "none", outline: "none",
+  width: "100%", boxSizing: "border-box", border: "1px solid var(--border, #E5E5E5)", borderRadius: 10,
+  padding: "10px 12px", fontSize: 13, color: "var(--text, #111)", resize: "none", outline: "none",
   lineHeight: 1.6, fontFamily: "inherit",
 };
 
@@ -32,10 +32,10 @@ function AttemptDots({ attempts, threshold }) {
   const total = Math.max(threshold || 0, attempts || 0);
   if (!total) return null;
   return (
-    <span title={`${attempts}${threshold ? ` / ${threshold}` : ""} ${t("fu_attempts_title")}`} style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11, color: "#92400E" }}>
+    <span title={`${attempts}${threshold ? ` / ${threshold}` : ""} ${t("fu_attempts_title")}`} style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11, color: "var(--warn, #92400E)" }}>
       <span style={{ display: "inline-flex", gap: 3 }}>
         {Array.from({ length: total }).map((_, i) => (
-          <span key={i} style={{ width: 6, height: 6, borderRadius: "50%", background: i < attempts ? "#DC2626" : "#E5E7EB" }} />
+          <span key={i} style={{ width: 6, height: 6, borderRadius: "50%", background: i < attempts ? "var(--danger, #DC2626)" : "var(--border-strong, #E5E7EB)" }} />
         ))}
       </span>
       <span style={{ fontWeight: 600 }}>{attempts}{threshold ? ` / ${threshold}` : ""}</span>
@@ -87,7 +87,7 @@ export default function MergedNotes({ primaryNotes, secondaries, onAppend, busy,
               onClick={addNote}
               disabled={busy || !draft.trim()}
               style={{
-                background: brand, color: "white", border: "none",
+                background: brand, color: "var(--btn-primary-text, white)", border: "none",
                 borderRadius: 10, padding: "9px 16px", fontSize: 13, fontWeight: 600,
                 cursor: busy || !draft.trim() ? "not-allowed" : "pointer", opacity: busy || !draft.trim() ? 0.5 : 1,
               }}
@@ -99,7 +99,7 @@ export default function MergedNotes({ primaryNotes, secondaries, onAppend, busy,
               onClick={() => { if (!busy) onNoAnswer(); }}
               disabled={busy}
               style={{
-                background: "white", color: "#92400E", border: "1px solid #FDE68A",
+                background: "var(--surface-2, white)", color: "var(--warn, #92400E)", border: "1px solid var(--warn-border, #FDE68A)",
                 borderRadius: 10, padding: "7px 12px", fontSize: 12, fontWeight: 600,
                 cursor: busy ? "not-allowed" : "pointer", opacity: busy ? 0.6 : 1,
               }}
@@ -112,7 +112,7 @@ export default function MergedNotes({ primaryNotes, secondaries, onAppend, busy,
                 onClick={() => { if (!busy) onNoAnswerEmail(); }}
                 disabled={busy}
                 style={{
-                  background: "white", color: "#1D4ED8", border: "1px solid #BFDBFE",
+                  background: "var(--surface-2, white)", color: "var(--info, #1D4ED8)", border: "1px solid var(--info-border, #BFDBFE)",
                   borderRadius: 10, padding: "7px 12px", fontSize: 12, fontWeight: 600,
                   cursor: busy ? "not-allowed" : "pointer", opacity: busy ? 0.6 : 1,
                 }}
@@ -128,7 +128,7 @@ export default function MergedNotes({ primaryNotes, secondaries, onAppend, busy,
             onClick={addNote}
             disabled={busy || !draft.trim()}
             style={{
-              alignSelf: "flex-start", background: brand, color: "white", border: "none",
+              alignSelf: "flex-start", background: brand, color: "var(--btn-primary-text, white)", border: "none",
               borderRadius: 10, padding: "9px 16px", fontSize: 13, fontWeight: 600,
               cursor: busy || !draft.trim() ? "not-allowed" : "pointer", opacity: busy || !draft.trim() ? 0.5 : 1,
             }}
@@ -142,25 +142,25 @@ export default function MergedNotes({ primaryNotes, secondaries, onAppend, busy,
       {entries.length > 0 && (
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           {entries.map((e, i) => (
-            <div key={`${e.stamp || "nd"}-${i}`} style={{ background: "#F8F7F4", border: "1px solid #F0F0F0", borderRadius: 10, padding: "10px 12px" }}>
+            <div key={`${e.stamp || "nd"}-${i}`} style={{ background: "var(--surface-2, #F8F7F4)", border: "1px solid var(--border-soft, #F0F0F0)", borderRadius: 10, padding: "10px 12px" }}>
               <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 8, marginBottom: 6 }}>
-                <span style={{ fontSize: 11, color: "#888" }}>
+                <span style={{ fontSize: 11, color: "var(--text-muted, #888)" }}>
                   {e.dated ? formatStampDisplay(e.stamp) : t("notes_no_date")}
-                  {e.edited && <span style={{ color: "#AAA" }}> · {t("notes_edited")}</span>}
+                  {e.edited && <span style={{ color: "var(--text-faint, #AAA)" }}> · {t("notes_edited")}</span>}
                 </span>
                 <span
                   title={e.origin}
                   style={{
                     flexShrink: 0, fontSize: 10, fontWeight: 600, borderRadius: 5, padding: "1px 6px",
                     maxWidth: 140, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
-                    color: e.isPrimary ? "#8A6D2F" : "#666",
-                    background: e.isPrimary ? "#EFE4C6" : "#ECECEC",
+                    color: e.isPrimary ? "var(--accent, #8A6D2F)" : "var(--text-muted, #666)",
+                    background: e.isPrimary ? "var(--accent-tint, #EFE4C6)" : "var(--surface-3, #ECECEC)",
                   }}
                 >
                   {e.origin}
                 </span>
               </div>
-              <p style={{ fontSize: 13, color: "#111", margin: 0, lineHeight: 1.6, whiteSpace: "pre-wrap" }}>{e.text}</p>
+              <p style={{ fontSize: 13, color: "var(--text, #111)", margin: 0, lineHeight: 1.6, whiteSpace: "pre-wrap" }}>{e.text}</p>
             </div>
           ))}
         </div>

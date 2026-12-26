@@ -7,6 +7,7 @@ import { isNoAnswerNote, noAnswerChipVisible, attemptDotsInfo } from "../followu
 import { t } from "../labels";
 import { leadWhen, relDate, isValidEmail, isValidPhone, cleanField, waNumber, emailHref, emailOpensNewTab, sourceCampaignLabel } from "../utils";
 import { appendNote } from "../notesFormat";
+import { solidChipStyle, hollowChipStyle } from "../themeColors";
 import Avatar from "./Avatar";
 import AnaToggle from "./AnaToggle";
 import LeadConversation from "./LeadConversation";
@@ -25,10 +26,10 @@ const TEXT_KEYS = ["name", "email", "phone", "budget", "intention", "area", "man
 const SAVE_DEBOUNCE = 900;
 
 const fieldInput = {
-  width: "100%", boxSizing: "border-box", border: "1px solid #E5E5E5", borderRadius: 10,
-  padding: "9px 12px", fontSize: 13, color: "#111", background: "white", outline: "none", fontFamily: "inherit",
+  width: "100%", boxSizing: "border-box", border: "1px solid var(--border, #E5E5E5)", borderRadius: 10,
+  padding: "9px 12px", fontSize: 13, color: "var(--text, #111)", background: "var(--surface-2, white)", outline: "none", fontFamily: "inherit",
 };
-const fieldLabel = { fontSize: 10, color: "#888", textTransform: "uppercase", letterSpacing: "0.5px", margin: "0 0 5px" };
+const fieldLabel = { fontSize: 10, color: "var(--text-muted, #888)", textTransform: "uppercase", letterSpacing: "0.5px", margin: "0 0 5px" };
 
 export default function LeadDrawer({ lead, onClose, onUpdate, onDelete, onRequestMeeting, candidates, onMerge, onUnmerge, followup, onLogNoAnswer, onLogNoAnswerEmail, onDeleteAttempt, leadActions, contactLog, onActionCreate, onActionEdit, onActionComplete, onActionDelete, archiveEnabled, isArchived, onArchive, onUnarchive }) {
   const [name, setName] = useState(lead.name || "");
@@ -77,7 +78,7 @@ export default function LeadDrawer({ lead, onClose, onUpdate, onDelete, onReques
     const o = fieldOrigins[key];
     if (!o) return null;
     return (
-      <span title={`${t("dup_from")} ${o.source}`} style={{ marginLeft: 6, fontSize: 9, fontWeight: 600, color: "#8A6D2F", textTransform: "none", letterSpacing: 0 }}>
+      <span title={`${t("dup_from")} ${o.source}`} style={{ marginLeft: 6, fontSize: 9, fontWeight: 600, color: "var(--accent, #8A6D2F)", textTransform: "none", letterSpacing: 0 }}>
         ↳ {sourceCampaignLabel(cleanField(o.source)) || cleanField(o.source)}
       </span>
     );
@@ -217,7 +218,7 @@ export default function LeadDrawer({ lead, onClose, onUpdate, onDelete, onReques
   // them (editable), else a form-answer column wins (read-only), else there's no
   // column (disabled + hint). renderMetaField renders that 3-way gate; non-Meta
   // leads keep their normal editable inputs (Supabase writes budget_range/purpose).
-  const metaFieldStyle = { ...fieldInput, background: "#FAFAF9", color: "#555", minHeight: 20 };
+  const metaFieldStyle = { ...fieldInput, background: "var(--surface-2, #FAFAF9)", color: "var(--text-muted, #555)", minHeight: 20 };
   const renderMetaField = (key, value, setter, { editable, fromForm, placeholder }) =>
     editable
       ? <input {...bind(key, value, setter)} placeholder={placeholder} style={fieldInput} />
@@ -305,8 +306,8 @@ export default function LeadDrawer({ lead, onClose, onUpdate, onDelete, onReques
   // archive-off clients are byte-identical; null for Meta leads when archive is on.
   const deleteButton = showDelete ? (
     <button onClick={handleDelete} disabled={deleting} style={{
-      width: "100%", background: "#FFF1F2", color: "#DC2626",
-      border: "1px solid #FECDD3", borderRadius: 10, padding: "11px",
+      width: "100%", background: "var(--danger-bg, #FFF1F2)", color: "var(--danger, #DC2626)",
+      border: "1px solid var(--danger-border, #FECDD3)", borderRadius: 10, padding: "11px",
       fontSize: 13, fontWeight: 600, cursor: deleting ? "not-allowed" : "pointer",
       opacity: deleting ? 0.6 : 1,
     }}>{deleting ? t("d_deleting") : t("d_delete")}</button>
@@ -319,32 +320,32 @@ export default function LeadDrawer({ lead, onClose, onUpdate, onDelete, onReques
   // fine. Rendering at the body level removes that ancestor entirely.
   return createPortal(
     <div style={{ position: "fixed", inset: 0, zIndex: 50, display: "flex", justifyContent: "flex-end" }} onClick={handleClose}>
-      <div style={{ position: "absolute", inset: 0, background: "rgba(0,0,0,0.3)", backdropFilter: "blur(2px)" }} />
+      <div style={{ position: "absolute", inset: 0, background: "var(--overlay, rgba(0,0,0,0.3))", backdropFilter: "blur(2px)" }} />
       <div style={{
-        position: "relative", background: "white", width: "100%", maxWidth: 420,
+        position: "relative", background: "var(--pop-bg, white)", width: "100%", maxWidth: 420,
         height: "100%", overflowY: "auto", WebkitOverflowScrolling: "touch", overscrollBehavior: "contain",
-        boxShadow: "-8px 0 40px rgba(0,0,0,0.1)",
+        boxShadow: "var(--shadow-pop, -8px 0 40px rgba(0,0,0,0.1))",
         display: "flex", flexDirection: "column",
       }} onClick={e => e.stopPropagation()}>
-        <div style={{ padding: "calc(20px + env(safe-area-inset-top)) 24px 16px", borderBottom: "1px solid #F0F0F0", position: "sticky", top: 0, background: "white", zIndex: 10 }}>
+        <div style={{ padding: "calc(20px + env(safe-area-inset-top)) 24px 16px", borderBottom: "1px solid var(--border-soft, #F0F0F0)", position: "sticky", top: 0, background: "var(--pop-bg, white)", zIndex: 10 }}>
           <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 14 }}>
-            <button onClick={handleClose} style={{ background: "#F5F5F5", border: "none", borderRadius: 8, width: 28, height: 28, fontSize: 16, color: "#888", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>×</button>
-            <span style={{ fontSize: 12, color: "#AAA" }}>{leadWhen(lead)}</span>
+            <button onClick={handleClose} style={{ background: "var(--surface-2, #F5F5F5)", border: "none", borderRadius: 8, width: 28, height: 28, fontSize: 16, color: "var(--text-muted, #888)", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>×</button>
+            <span style={{ fontSize: 12, color: "var(--text-faint, #AAA)" }}>{leadWhen(lead)}</span>
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
             <Avatar name={name} size={48} />
             <div style={{ minWidth: 0 }}>
-              <h2 style={{ fontSize: 17, fontWeight: 700, color: "#111", margin: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{name || t("d_no_name")}</h2>
-              <p style={{ fontSize: 12, color: "#888", margin: "3px 0 0" }}>{lead.source}</p>
+              <h2 style={{ fontSize: 17, fontWeight: 700, color: "var(--text, #111)", margin: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{name || t("d_no_name")}</h2>
+              <p style={{ fontSize: 12, color: "var(--text-muted, #888)", margin: "3px 0 0" }}>{lead.source}</p>
               {/* Reel origin: if there's a link, the label (or "Ver reel") is the
                   clickable text; otherwise show the label as discreet text. */}
               {reelOk ? (
-                <a href={reelUrl} target="_blank" rel="noopener noreferrer" style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 12, color: "#8A6D2F", fontWeight: 600, textDecoration: "none", margin: "5px 0 0", minWidth: 0, maxWidth: "100%" }}>
+                <a href={reelUrl} target="_blank" rel="noopener noreferrer" style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 12, color: "var(--accent, #8A6D2F)", fontWeight: 600, textDecoration: "none", margin: "5px 0 0", minWidth: 0, maxWidth: "100%" }}>
                   <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>🎬 {sourceContentLabel || "Ver reel"}</span>
                   <span style={{ flexShrink: 0 }}>↗</span>
                 </a>
               ) : sourceContentLabel ? (
-                <p title={sourceContentLabel} style={{ fontSize: 12, color: "#8A6D2F", fontWeight: 600, margin: "5px 0 0", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>🎬 {sourceContentLabel}</p>
+                <p title={sourceContentLabel} style={{ fontSize: 12, color: "var(--accent, #8A6D2F)", fontWeight: 600, margin: "5px 0 0", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>🎬 {sourceContentLabel}</p>
               ) : null}
             </div>
           </div>
@@ -366,13 +367,13 @@ export default function LeadDrawer({ lead, onClose, onUpdate, onDelete, onReques
               )}
             </div>
           ) : (
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "center", background: "#F8F7F4", color: "#AAA", borderRadius: 12, padding: "12px", fontSize: 13, fontWeight: 500 }}>{t("no_contact")}</div>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "center", background: "var(--surface-2, #F8F7F4)", color: "var(--text-faint, #AAA)", borderRadius: 12, padding: "12px", fontSize: 13, fontWeight: 500 }}>{t("no_contact")}</div>
           )}
           {isAnaSubscriber && (
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, background: "#F8F7F4", borderRadius: 12, padding: "12px 14px" }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, background: "var(--surface-2, #F8F7F4)", borderRadius: 12, padding: "12px 14px" }}>
               <div style={{ minWidth: 0 }}>
-                <p style={{ fontSize: 13, fontWeight: 600, color: "#111", margin: 0 }}>Assistente Ana</p>
-                <p style={{ fontSize: 11, color: "#888", margin: "2px 0 0" }}>Desliga para responderes tu (a Ana fica em silêncio no Instagram).</p>
+                <p style={{ fontSize: 13, fontWeight: 600, color: "var(--text, #111)", margin: 0 }}>Assistente Ana</p>
+                <p style={{ fontSize: 11, color: "var(--text-muted, #888)", margin: "2px 0 0" }}>Desliga para responderes tu (a Ana fica em silêncio no Instagram).</p>
               </div>
               <AnaToggle subscriberId={String(lead.id)} />
             </div>
@@ -432,25 +433,26 @@ export default function LeadDrawer({ lead, onClose, onUpdate, onDelete, onReques
             <div style={{ display: "flex", gap: 10 }}>
               <div style={{ flex: 1, minWidth: 0 }}>
                 <p style={fieldLabel}>{t("d_last_contacted")}</p>
-                <div style={{ ...fieldInput, background: "#FAFAF9", color: "#555" }}>
+                <div style={{ ...fieldInput, background: "var(--surface-2, #FAFAF9)", color: "var(--text-muted, #555)" }}>
                   {followup.lastContacted ? relDate(new Date(followup.lastContacted).toISOString()) : t("fu_none")}
                 </div>
               </div>
               <div style={{ flex: 1, minWidth: 0 }}>
                 <p style={fieldLabel}>{t("d_next_followup")}</p>
-                <div style={{ ...fieldInput, background: "#FAFAF9", color: followup.isOverdue ? "#DC2626" : "#555" }}>
+                <div style={{ ...fieldInput, background: "var(--surface-2, #FAFAF9)", color: followup.isOverdue ? "var(--danger, #DC2626)" : "var(--text-muted, #555)" }}>
                   {followup.nextFollowUp ? relDate(new Date(followup.nextFollowUp).toISOString()) : "—"}
                 </div>
-                <p style={{ fontSize: 10, color: "#AAA", margin: "4px 0 0" }}>{followupCadenceText(followup)}</p>
+                <p style={{ fontSize: 10, color: "var(--text-faint, #AAA)", margin: "4px 0 0" }}>{followupCadenceText(followup)}</p>
               </div>
             </div>
           )}
           <div>
-            <p style={{ fontSize: 10, color: "#888", textTransform: "uppercase", letterSpacing: "0.5px", margin: "0 0 10px" }}>{t("d_status")}</p>
+            <p style={{ fontSize: 10, color: "var(--text-muted, #888)", textTransform: "uppercase", letterSpacing: "0.5px", margin: "0 0 10px" }}>{t("d_status")}</p>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
               {STATUSES.map(s => {
                 const c = STATUS_CONFIG[s]; const active = status === s;
-                return <button key={s} onClick={() => pickStatus(s)} style={{ padding: "7px 14px", borderRadius: 20, fontSize: 12, fontWeight: 500, border: `1.5px solid ${active ? c.dot : "#E5E5E5"}`, background: active ? c.bg : "white", color: active ? c.text : "#555", cursor: "pointer" }}>{s}</button>;
+                const chip = active ? solidChipStyle(c) : null;
+                return <button key={s} onClick={() => pickStatus(s)} style={{ padding: "7px 14px", borderRadius: 20, fontSize: 12, fontWeight: 500, border: `1.5px solid ${active ? c.dot : "var(--border, #E5E5E5)"}`, background: active ? chip.background : "var(--surface-2, white)", color: active ? chip.color : "var(--text-muted, #555)", cursor: "pointer" }}>{s}</button>;
               })}
             </div>
             {statusRoles.noAnswer && status === statusRoles.noAnswer && phoneOk && WA_NO_ANSWER && (
@@ -474,18 +476,18 @@ export default function LeadDrawer({ lead, onClose, onUpdate, onDelete, onReques
           )}
           {lead.classification_editable && (
             <div>
-              <p style={{ fontSize: 10, color: "#888", textTransform: "uppercase", letterSpacing: "0.5px", margin: "0 0 10px" }}>{t("d_classification")}</p>
+              <p style={{ fontSize: 10, color: "var(--text-muted, #888)", textTransform: "uppercase", letterSpacing: "0.5px", margin: "0 0 10px" }}>{t("d_classification")}</p>
               {/* Suggested chip (from the form Intent) — only when unclassified.
                   Suggests, never auto-assigns; Applying writes it the normal way,
                   which clears the suggestion (a set classification wins). */}
               {suggestedClass && !classification && (
                 <button type="button" onClick={() => pickClassification(suggestedClass)} style={{
                   display: "inline-flex", alignItems: "center", gap: 8, marginBottom: 10, cursor: "pointer",
-                  background: "transparent", border: `1px dashed ${(CLASSIFICATION_CONFIG[suggestedClass] || {}).border || "#E5E5E5"}`,
-                  borderRadius: 999, padding: "5px 11px", fontSize: 12, color: (CLASSIFICATION_CONFIG[suggestedClass] || {}).text || "#555",
+                  background: "transparent", ...hollowChipStyle(CLASSIFICATION_CONFIG[suggestedClass] || { text: "#555", border: "#E5E5E5" }),
+                  borderRadius: 999, padding: "5px 11px", fontSize: 12,
                 }}>
-                  <span>{t("cls_suggested")}: {suggestedClass} {(CLASSIFICATION_CONFIG[suggestedClass] || {}).emoji} <span style={{ color: "#999" }}>({t("cls_from_form")})</span></span>
-                  <span style={{ fontWeight: 700, color: "#111" }}>{t("cls_apply")}</span>
+                  <span>{t("cls_suggested")}: {suggestedClass} {(CLASSIFICATION_CONFIG[suggestedClass] || {}).emoji} <span style={{ color: "var(--text-muted, #999)" }}>({t("cls_from_form")})</span></span>
+                  <span style={{ fontWeight: 700, color: "var(--text, #111)" }}>{t("cls_apply")}</span>
                 </button>
               )}
               <ClassificationSelect value={classification} onChange={pickClassification} />
@@ -498,16 +500,16 @@ export default function LeadDrawer({ lead, onClose, onUpdate, onDelete, onReques
           {isMerged ? (
             answerRecords.length > 0 && (
               <div>
-                <p style={{ fontSize: 10, color: "#888", textTransform: "uppercase", letterSpacing: "0.5px", margin: "0 0 8px" }}>{t("merged_answers")}</p>
+                <p style={{ fontSize: 10, color: "var(--text-muted, #888)", textTransform: "uppercase", letterSpacing: "0.5px", margin: "0 0 8px" }}>{t("merged_answers")}</p>
                 <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
                   {answerRecords.map((r) => {
                     const contact = [cleanField(r.phone), cleanField(r.email), cleanField(r.budget), cleanField(r.intention)].filter(Boolean).join(" · ");
                     const notes = (cleanField(r.notes) || "").trim();
                     return (
                       <div key={String(r.id)}>
-                        <p style={{ fontSize: 11, fontWeight: 600, color: "#8A6D2F", margin: "0 0 4px" }}>{cleanField(r.source)}</p>
-                        {contact && <p style={{ fontSize: 12, color: "#888", margin: "0 0 4px" }}>{contact}</p>}
-                        {notes && <div style={{ background: "#FAFAF9", border: "1px solid #F0F0F0", borderRadius: 10, padding: "12px 14px", fontSize: 13, color: "#666", fontStyle: "italic", lineHeight: 1.6, whiteSpace: "pre-wrap" }}>{notes}</div>}
+                        <p style={{ fontSize: 11, fontWeight: 600, color: "var(--accent, #8A6D2F)", margin: "0 0 4px" }}>{cleanField(r.source)}</p>
+                        {contact && <p style={{ fontSize: 12, color: "var(--text-muted, #888)", margin: "0 0 4px" }}>{contact}</p>}
+                        {notes && <div style={{ background: "var(--surface-2, #FAFAF9)", border: "1px solid var(--border-soft, #F0F0F0)", borderRadius: 10, padding: "12px 14px", fontSize: 13, color: "var(--text-muted, #666)", fontStyle: "italic", lineHeight: 1.6, whiteSpace: "pre-wrap" }}>{notes}</div>}
                       </div>
                     );
                   })}
@@ -517,8 +519,8 @@ export default function LeadDrawer({ lead, onClose, onUpdate, onDelete, onReques
           ) : (
             summary && (
               <div>
-                <p style={{ fontSize: 10, color: "#888", textTransform: "uppercase", letterSpacing: "0.5px", margin: "0 0 8px" }}>{t("d_summary")}</p>
-                <div style={{ background: "#FAFAF9", border: "1px solid #F0F0F0", borderRadius: 10, padding: "12px 14px", fontSize: 13, color: "#666", fontStyle: "italic", lineHeight: 1.6, whiteSpace: "pre-wrap" }}>{summary}</div>
+                <p style={{ fontSize: 10, color: "var(--text-muted, #888)", textTransform: "uppercase", letterSpacing: "0.5px", margin: "0 0 8px" }}>{t("d_summary")}</p>
+                <div style={{ background: "var(--surface-2, #FAFAF9)", border: "1px solid var(--border-soft, #F0F0F0)", borderRadius: 10, padding: "12px 14px", fontSize: 13, color: "var(--text-muted, #666)", fontStyle: "italic", lineHeight: 1.6, whiteSpace: "pre-wrap" }}>{summary}</div>
               </div>
             )
           )}
@@ -545,10 +547,10 @@ export default function LeadDrawer({ lead, onClose, onUpdate, onDelete, onReques
           )}
           {sourceOk && (
             <div>
-              <p style={{ fontSize: 10, color: "#888", textTransform: "uppercase", letterSpacing: "0.5px", margin: "0 0 6px" }}>{t("d_source_post")}</p>
+              <p style={{ fontSize: 10, color: "var(--text-muted, #888)", textTransform: "uppercase", letterSpacing: "0.5px", margin: "0 0 6px" }}>{t("d_source_post")}</p>
               <a href={sourceContent} target="_blank" rel="noopener noreferrer" style={{
-                display: "flex", alignItems: "center", gap: 8, background: "#F8F7F4", borderRadius: 10,
-                padding: "10px 12px", textDecoration: "none", fontSize: 12, color: "#8A6D2F", fontWeight: 600, wordBreak: "break-all",
+                display: "flex", alignItems: "center", gap: 8, background: "var(--surface-2, #F8F7F4)", borderRadius: 10,
+                padding: "10px 12px", textDecoration: "none", fontSize: 12, color: "var(--accent, #8A6D2F)", fontWeight: 600, wordBreak: "break-all",
               }}>{t("d_view_shared")}</a>
             </div>
           )}
@@ -562,34 +564,34 @@ export default function LeadDrawer({ lead, onClose, onUpdate, onDelete, onReques
           {archiveEnabled && (isArchived ? (
             <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
               <button onClick={handleUnarchive} disabled={archiving} style={{
-                width: "100%", background: "#F0FDF4", color: "#15803D",
-                border: "1px solid #BBF7D0", borderRadius: 10, padding: "11px",
+                width: "100%", background: "var(--ok-bg, #F0FDF4)", color: "var(--ok, #15803D)",
+                border: "1px solid var(--ok-border, #BBF7D0)", borderRadius: 10, padding: "11px",
                 fontSize: 13, fontWeight: 600, cursor: archiving ? "not-allowed" : "pointer",
                 opacity: archiving ? 0.6 : 1,
               }}>{archiving ? t("arch_working") : t("arch_unarchive")}</button>
-              <p style={{ fontSize: 11, color: "#999", margin: "0 2px", lineHeight: 1.5 }}>{t("arch_archived_hint")}</p>
+              <p style={{ fontSize: 11, color: "var(--text-muted, #999)", margin: "0 2px", lineHeight: 1.5 }}>{t("arch_archived_hint")}</p>
             </div>
           ) : (
             <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
               <button onClick={handleArchive} disabled={archiving} style={{
-                width: "100%", background: "#F8F7F4", color: "#57534E",
-                border: "1px solid #E7E5E4", borderRadius: 10, padding: "11px",
+                width: "100%", background: "var(--surface-2, #F8F7F4)", color: "var(--text-muted, #57534E)",
+                border: "1px solid var(--border, #E7E5E4)", borderRadius: 10, padding: "11px",
                 fontSize: 13, fontWeight: 600, cursor: archiving ? "not-allowed" : "pointer",
                 opacity: archiving ? 0.6 : 1,
               }}>{archiving ? t("arch_working") : t("arch_archive")}</button>
-              <p style={{ fontSize: 11, color: "#999", margin: "0 2px", lineHeight: 1.5 }}>{t("arch_hint")}</p>
+              <p style={{ fontSize: 11, color: "var(--text-muted, #999)", margin: "0 2px", lineHeight: 1.5 }}>{t("arch_hint")}</p>
             </div>
           ))}
         </div>
         {/* Auto-save indicator (replaces the old Guardar/Cancelar buttons) */}
-        <div style={{ padding: "12px 24px calc(12px + env(safe-area-inset-bottom))", borderTop: "1px solid #F0F0F0", position: "sticky", bottom: 0, background: "white" }}>
+        <div style={{ padding: "12px 24px calc(12px + env(safe-area-inset-bottom))", borderTop: "1px solid var(--border-soft, #F0F0F0)", position: "sticky", bottom: 0, background: "var(--pop-bg, white)" }}>
           {save === "error" ? (
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
-              <span style={{ fontSize: 12, color: "#BE123C", fontWeight: 500 }}>{t("save_failed")}</span>
-              <button onClick={retry} style={{ fontSize: 12, fontWeight: 600, color: "#111", background: "white", border: "1px solid #E5E5E5", borderRadius: 8, padding: "6px 12px", cursor: "pointer" }}>{t("save_retry")}</button>
+              <span style={{ fontSize: 12, color: "var(--danger, #BE123C)", fontWeight: 500 }}>{t("save_failed")}</span>
+              <button onClick={retry} style={{ fontSize: 12, fontWeight: 600, color: "var(--text, #111)", background: "var(--surface-2, white)", border: "1px solid var(--border, #E5E5E5)", borderRadius: 8, padding: "6px 12px", cursor: "pointer" }}>{t("save_retry")}</button>
             </div>
           ) : (
-            <span style={{ fontSize: 12, display: "flex", alignItems: "center", gap: 6, color: save === "saved" ? "#15803D" : "#AAA", transition: "color 0.2s" }}>
+            <span style={{ fontSize: 12, display: "flex", alignItems: "center", gap: 6, color: save === "saved" ? "var(--ok, #15803D)" : "var(--text-faint, #AAA)", transition: "color 0.2s" }}>
               {save === "saving" ? t("save_saving") : save === "saved" ? t("save_saved") : t("save_auto")}
             </span>
           )}
