@@ -5,7 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:brandon": "VITE_CLIENT=brandon vite",
     "build": "vite build",
+    "build:brandon": "VITE_CLIENT=brandon vite build",
     "lint": "eslint .",
     "preview": "vite preview"
   },

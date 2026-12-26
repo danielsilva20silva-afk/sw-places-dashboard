@@ -1,0 +1,86 @@
+/* ───────────────────────────────────────────────────────────────────────────
+   Brandon dark-glass theme tokens.
+
+   HOW THIS KEEPS SWPLACES PIXEL-IDENTICAL
+   The app styles everything with inline-style objects that hold literal hex
+   colours. The redesign converts the brandon-visible literals to
+   `var(--token, <original-literal>)`. swplaces never sets `data-theme`, so NONE
+   of the variables below are defined there — every converted style resolves to
+   its original-literal fallback and renders exactly as before. Only brandon
+   (data-theme="brandon-dark", set in main.jsx) picks up the dark values.
+
+   Perf: surfaces are semi-transparent SOLIDS over the dark canvas (they read as
+   glass against the warm gradient) — no backdrop-blur on the many cards/rows.
+   Blur is reserved for the few floating layers (sticky header, drawer/modal).
+   ─────────────────────────────────────────────────────────────────────────── */
+
+:root[data-theme="brandon-dark"] {
+  color-scheme: dark;
+
+  /* Canvas — near-black warm base with a soft gold glow up top */
+  --app-bg: #0C0B0A;
+  --app-bg-image:
+    radial-gradient(1000px 460px at 50% -8%, rgba(201,169,110,0.13), rgba(201,169,110,0) 60%),
+    radial-gradient(1100px 820px at 95% -4%, rgba(201,169,110,0.05), transparent 55%);
+
+  /* Header / top chrome (glass, blurred) */
+  --header-bg: rgba(12,11,10,0.82);
+  --header-border: rgba(255,255,255,0.08);
+
+  /* Surfaces — glass cards/rows (semi-transparent solids, no blur) */
+  --surface: rgba(255,255,255,0.045);
+  --surface-2: rgba(255,255,255,0.07);
+  --surface-3: rgba(255,255,255,0.10);
+  --surface-hover: rgba(255,255,255,0.06);
+  --surface-inset: rgba(0,0,0,0.22);
+  --surface-solid: #16151270;   /* where a near-opaque fill is needed */
+
+  /* Floating layers (popovers, drawer, modals) — darker, they sit over content */
+  --pop-bg: #171512;
+  --overlay: rgba(6,5,4,0.62);
+
+  /* Borders / hairlines */
+  --border: rgba(255,255,255,0.09);
+  --border-soft: rgba(255,255,255,0.055);
+  --border-strong: rgba(255,255,255,0.15);
+
+  /* Text */
+  --text: #F2EEE6;          /* primary, warm near-white */
+  --text-strong: #FFFFFF;   /* emphasised numbers/headings */
+  --text-muted: #A7A196;    /* labels, secondary */
+  --text-faint: #726D64;    /* tertiary / timestamps */
+  --text-ghost: #55514A;    /* faintest hints */
+
+  /* Accent — Brandon gold, kept */
+  --accent: #C9A96E;
+  --accent-strong: #DCC08A;
+  --accent-contrast: #1B1407;   /* text on a gold fill */
+  --accent-tint: rgba(201,169,110,0.14);
+  --accent-tint-strong: rgba(201,169,110,0.22);
+
+  /* Shadows / radii */
+  --shadow-card: 0 14px 44px rgba(0,0,0,0.42);
+  --shadow-pop: 0 20px 64px rgba(0,0,0,0.60), 0 0 0 1px rgba(255,255,255,0.06);
+  --shadow-sm: 0 2px 12px rgba(0,0,0,0.35);
+  --radius-card: 18px;
+
+  /* Semantic status — same hue meaning, dark-adapted (translucent chip + bright ink) */
+  --ok: #5FD38F;      --ok-bg: rgba(34,197,94,0.15);     --ok-border: rgba(34,197,94,0.30);
+  --warn: #F0B24A;    --warn-bg: rgba(245,158,11,0.15);  --warn-border: rgba(245,158,11,0.30);
+  --info: #74ADFF;    --info-bg: rgba(59,130,246,0.16);  --info-border: rgba(59,130,246,0.32);
+  --danger: #FF7382;  --danger-bg: rgba(244,63,94,0.15); --danger-border: rgba(244,63,94,0.32);
+  --violet: #B79BFF;  --violet-bg: rgba(139,92,246,0.16);--violet-border: rgba(139,92,246,0.32);
+  --teal: #5FD6C6;    --teal-bg: rgba(20,184,166,0.15);  --teal-border: rgba(20,184,166,0.30);
+}
+
+/* Page/overscroll background so the dark theme extends past the app content */
+:root[data-theme="brandon-dark"] body { background: #0C0B0A; }
+
+/* Dark scrollbars (gated — swplaces keeps the browser default) */
+:root[data-theme="brandon-dark"] ::-webkit-scrollbar { width: 10px; height: 10px; }
+:root[data-theme="brandon-dark"] ::-webkit-scrollbar-thumb {
+  background: rgba(255,255,255,0.13); border-radius: 8px; border: 2px solid transparent; background-clip: padding-box;
+}
+:root[data-theme="brandon-dark"] ::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.22); background-clip: padding-box; }
+:root[data-theme="brandon-dark"] ::-webkit-scrollbar-track { background: transparent; }
+:root[data-theme="brandon-dark"] ::selection { background: rgba(201,169,110,0.32); color: #fff; }
