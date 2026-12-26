@@ -10,6 +10,8 @@ import { compareActions } from "../actions";
 import { appendNote } from "../notesFormat";
 import * as api from "../api";
 import Avatar from "../components/Avatar";
+import ThemeToggle from "../components/ThemeToggle";
+import { useThemeMode, isBrandonTheme } from "../useTheme";
 import LeadDrawer from "../components/LeadDrawer";
 import EventModal from "../components/EventModal";
 import DashboardTab from "../tabs/DashboardTab";
@@ -36,6 +38,11 @@ function useIsMobile(breakpoint = 640) {
 }
 
 export default function Dashboard({ onLogout }) {
+  // Subscribe to the theme so a toggle re-renders this whole subtree — the chips
+  // and recharts surfaces compute colours in JS from data-theme and must follow
+  // the switch. `themed` is true only for brandon (gates the toggle button).
+  useThemeMode(); // subscribe: re-render this subtree when the theme is toggled
+  const themed = isBrandonTheme();
   const [leads, setLeads] = useState([]);
   const [loading, setLoading] = useState(true);
   const [drawerLead, setDrawerLead] = useState(null);
@@ -689,15 +696,15 @@ export default function Dashboard({ onLogout }) {
             onMouseLeave={e => e.currentTarget.style.opacity = "1"}
             style={{ display: "flex", alignItems: "center", gap: 10, cursor: "pointer", transition: "opacity 0.15s" }}>
             <div style={{ width: 28, height: 28, background: GOLD, borderRadius: 7, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 12, fontWeight: 700, color: "#000" }}>{branding.logoMonogram}</div>
-            <span style={{ fontSize: 14, fontWeight: 600, color: "white", letterSpacing: "-0.3px" }}>{branding.logoText}</span>
+            <span style={{ fontSize: 14, fontWeight: 600, color: "var(--nav-text, white)", letterSpacing: "-0.3px" }}>{branding.logoText}</span>
           </div>
           {!isMobile && (
             <div style={{ display: "flex", gap: 2 }}>
               {tabs.map(([tab, label]) => (
                 <button key={tab} onClick={() => selectTab(tab)} style={{
-                  padding: "5px 14px", borderRadius: 8, fontSize: 13, fontWeight: 500, border: "none", cursor: "pointer",
-                  background: shownTab ===tab ? "rgba(255,255,255,0.12)" : "transparent",
-                  color: shownTab ===tab ? "white" : "rgba(255,255,255,0.4)",
+                  padding: "5px 14px", borderRadius: "var(--nav-radius, 8px)", fontSize: 13, fontWeight: 500, border: "none", cursor: "pointer",
+                  background: shownTab ===tab ? "var(--nav-active-bg, rgba(255,255,255,0.12))" : "transparent",
+                  color: shownTab ===tab ? "var(--nav-text, white)" : "var(--nav-text-dim, rgba(255,255,255,0.4))",
                 }}>{label}</button>
               ))}
             </div>
@@ -707,7 +714,7 @@ export default function Dashboard({ onLogout }) {
             <button onClick={toggleNotifications} style={{
               display: "flex", alignItems: "center", gap: 6,
               border: "none", cursor: "pointer", padding: "4px 8px", borderRadius: 8,
-              background: notifOpen ? "rgba(255,255,255,0.1)" : "transparent",
+              background: notifOpen ? "var(--nav-hover-bg, rgba(255,255,255,0.1))" : "transparent",
             }}>
               <span style={{ fontSize: 16 }}>🔔</span>
               {unseenNewLeads.length > 0 && (
@@ -801,9 +808,10 @@ export default function Dashboard({ onLogout }) {
               </div>
             )}
             </div>
+            {themed && !isMobile && <ThemeToggle />}
             {!isMobile && (
               <button onClick={onLogout} title={t("logout_title")} style={{
-                background: "rgba(255,255,255,0.08)", color: "rgba(255,255,255,0.7)",
+                background: "var(--nav-chip-bg, rgba(255,255,255,0.08))", color: "var(--nav-chip-text, rgba(255,255,255,0.7))",
                 border: "none", borderRadius: 8, padding: "5px 12px",
                 fontSize: 13, fontWeight: 500, cursor: "pointer",
               }}>{t("logout")}</button>
@@ -812,8 +820,8 @@ export default function Dashboard({ onLogout }) {
               <div ref={menuRef} style={{ position: "relative" }}>
                 <button onClick={() => setMenuOpen(o => !o)} aria-label="Menu" title="Menu" style={{
                   display: "flex", alignItems: "center", justifyContent: "center",
-                  background: menuOpen ? "rgba(255,255,255,0.1)" : "transparent",
-                  border: "none", color: "white", fontSize: 20, lineHeight: 1,
+                  background: menuOpen ? "var(--nav-hover-bg, rgba(255,255,255,0.1))" : "transparent",
+                  border: "none", color: "var(--nav-text, white)", fontSize: 20, lineHeight: 1,
                   cursor: "pointer", padding: "4px 8px", borderRadius: 8,
                 }}>☰</button>
                 {menuOpen && (
@@ -832,6 +840,7 @@ export default function Dashboard({ onLogout }) {
                         borderLeft: `3px solid ${shownTab ===tab ? GOLD : "transparent"}`,
                       }}>{label}</button>
                     ))}
+                    {themed && <ThemeToggle variant="row" onToggle={() => setMenuOpen(false)} />}
                     <button onClick={() => { setMenuOpen(false); onLogout(); }} style={{
                       display: "block", width: "100%", textAlign: "left", padding: "12px 16px",
                       border: "none", borderTop: "1px solid var(--border-soft, #F0F0F0)", background: "transparent",
