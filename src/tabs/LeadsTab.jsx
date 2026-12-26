@@ -16,6 +16,7 @@ import ClassificationBadge from "../components/ClassificationBadge";
 import LeadRowMobile from "../components/LeadRowMobile";
 import DupBadge from "../components/DupBadge";
 import NextActionCell from "../components/NextActionCell";
+import PipelineBoard from "../components/PipelineBoard";
 import useIsMobile from "../useIsMobile";
 import { exportLeadsCsv } from "../leadsCsv";
 
@@ -163,6 +164,15 @@ export default function LeadsTab({ leads: allLeads, onOpenLead, onStatusChange, 
   const [sortOrder, setSortOrder] = useState("recent");
   const [search, setSearch] = useState("");
   const [showForm, setShowForm] = useState(false);
+  // Table ⇆ Pipeline (kanban) view. brandon only (followupCadence) — swplaces
+  // never sees the toggle and `view` is always "table" (no localStorage read), so
+  // its render path is byte-identical. The choice persists per device.
+  const pipelineOn = hasFeature("followupCadence");
+  const [view, setView] = useState(() => {
+    if (!pipelineOn) return "table";
+    try { return localStorage.getItem("brandon.leadsView") === "pipeline" ? "pipeline" : "table"; } catch { return "table"; }
+  });
+  const pickView = (v) => { setView(v); try { localStorage.setItem("brandon.leadsView", v); } catch { /* ignore */ } };
   // Cadence-based segment (brandon drill-down): "due" | "overdue" | "noanswer" |
   // "all". Only ever non-"all" when a followup-cadence KPI deep-linked here, and
   // only filters when followupsView is supplied → swplaces (no followupsView, no
@@ -351,6 +361,22 @@ export default function LeadsTab({ leads: allLeads, onOpenLead, onStatusChange, 
 
       {showForm && <LeadFormModal onClose={() => setShowForm(false)} onCreate={onCreateLead} />}
 
+      {/* Table ⇆ Pipeline toggle (brandon only; hidden while viewing the archive). */}
+      {pipelineOn && !(archiveOn && showArchived) && (
+        <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 14 }}>
+          <div style={{ display: "inline-flex", background: "var(--surface-2, #F1F0ED)", border: "1px solid var(--border, #E5E5E5)", borderRadius: 10, padding: 3, gap: 3 }}>
+            {[["table", "Table"], ["pipeline", "Pipeline"]].map(([v, label]) => (
+              <button key={v} onClick={() => pickView(v)} style={{
+                border: "none", cursor: "pointer", borderRadius: 7, padding: "6px 14px", fontSize: 13, fontWeight: 600,
+                background: view === v ? "var(--surface-3, white)" : "transparent",
+                color: view === v ? "var(--text, #111)" : "var(--text-muted, #888)",
+                boxShadow: view === v ? "var(--shadow-sm, 0 1px 2px rgba(0,0,0,0.08))" : "none",
+              }}>{label}</button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {archiveOn && showArchived ? (
         /* Archived leads — hidden from every other view; each row can be restored. */
         <div style={{ background: "var(--surface, white)", borderRadius: 16, border: "1px solid var(--border, #EBEBEB)", boxShadow: "var(--shadow-card, none)" }}>
@@ -384,6 +410,14 @@ export default function LeadsTab({ leads: allLeads, onOpenLead, onStatusChange, 
             </div>
           ))}
         </div>
+      ) : pipelineOn && view === "pipeline" ? (
+        <PipelineBoard
+          leads={sorted}
+          followupsView={followupsView}
+          onStatusChange={onStatusChange}
+          onOpenLead={onOpenLead}
+          isMobile={isMobile}
+        />
       ) : (
       /* No overflow:hidden — it would clip the StatusDropdown menu on the last rows.
          The card look is kept via border + borderRadius; edge rows round their own corners. */
