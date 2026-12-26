@@ -3,6 +3,7 @@ import { STATUSES, BUDGETS, INTENTIONS, GOLD } from "../constants";
 import { cleanField, isValidPhone, isValidEmail, leadTime, isRealLead, normalizeText, sourceCampaignLabel } from "../utils";
 import { hasFeature } from "../config";
 import { CLASSIFICATION_CONFIG } from "../constants";
+import { NO_ANSWER_STATUS } from "../followups";
 import { suggestClassification } from "../suggestClassification";
 import { parseBudget, budgetInBucket } from "../budgetMatch";
 import { t } from "../labels";
@@ -136,7 +137,7 @@ function matchArea(lead, sel) {
   return vals.some((v) => v.includes(selN) || v.includes(openN));
 }
 
-export default function LeadsTab({ leads: allLeads, onOpenLead, onStatusChange, onCreateLead, actionsView, archiveOn, archivedLeads = [], onUnarchive, onApplyClassifications }) {
+export default function LeadsTab({ leads: allLeads, onOpenLead, onStatusChange, onCreateLead, actionsView, archiveOn, archivedLeads = [], onUnarchive, onApplyClassifications, initialFilters, followupsView }) {
   const nextActionFor = (lead) => (actionsView ? (actionsView.get(String(lead.id))?.next || null) : null);
   const suggestOn = hasFeature("classSuggest");
   const suggestFor = (lead) => (suggestOn ? suggestClassification(lead) : null);
@@ -151,14 +152,22 @@ export default function LeadsTab({ leads: allLeads, onOpenLead, onStatusChange, 
   const [filterBudget, setFilterBudget] = useState("Todos");
   const [filterIntention, setFilterIntention] = useState("Todas");
   const [filterArea, setFilterArea] = useState("Todas");
-  const [filterStatus, setFilterStatus] = useState("Todos");
-  const [filterClassification, setFilterClassification] = useState("Todas");
-  const [filterPeriod, setFilterPeriod] = useState("all");
+  // Filters seed from a dashboard KPI deep-link (initialFilters) when present;
+  // otherwise the usual "show all" defaults. swplaces passes no initialFilters, so
+  // every default below is byte-identical to before.
+  const [filterStatus, setFilterStatus] = useState(initialFilters?.status || "Todos");
+  const [filterClassification, setFilterClassification] = useState(initialFilters?.classification || "Todas");
+  const [filterPeriod, setFilterPeriod] = useState(initialFilters?.period || "all");
   const [filterContact, setFilterContact] = useState("all");
   const [filterSource, setFilterSource] = useState("Todas");
   const [sortOrder, setSortOrder] = useState("recent");
   const [search, setSearch] = useState("");
   const [showForm, setShowForm] = useState(false);
+  // Cadence-based segment (brandon drill-down): "due" | "overdue" | "noanswer" |
+  // "all". Only ever non-"all" when a followup-cadence KPI deep-linked here, and
+  // only filters when followupsView is supplied → swplaces (no followupsView, no
+  // initialFilters) always keeps "all" and this predicate is inert.
+  const [cadenceFilter, setCadenceFilter] = useState(initialFilters?.cadence || "all");
 
   // Distinct source options present in the data, each shown in short form (Meta
   // campaign/form values collapse to their middle segment, e.g. "BUYERS REEL";
@@ -199,6 +208,14 @@ export default function LeadsTab({ leads: allLeads, onOpenLead, onStatusChange, 
     if (filterSource !== "Todas" && !leadSources(l).includes(filterSource)) return false;
     if (!inPeriod(l, filterPeriod)) return false;
     if (!matchContact(l, filterContact)) return false;
+    // Cadence segment (brandon KPI drill-down). Inert unless a segment is active
+    // AND the cadence view is supplied, so swplaces is unaffected.
+    if (cadenceFilter !== "all" && followupsView) {
+      const fu = followupsView.get(String(l.id));
+      if (cadenceFilter === "due" && !(fu && (fu.isDueToday || fu.isOverdue))) return false;
+      if (cadenceFilter === "overdue" && !(fu && fu.isOverdue)) return false;
+      if (cadenceFilter === "noanswer" && !(fu && fu.isOverdue && l.status === NO_ANSWER_STATUS)) return false;
+    }
     // Search matches ALL displayed lead fields (name/email/phone/budget/intention/
     // source/status/notes/classification), case- and accent-insensitive.
     if (q) {
@@ -300,6 +317,23 @@ export default function LeadsTab({ leads: allLeads, onOpenLead, onStatusChange, 
           <button onClick={() => setShowForm(true)} style={{ background: "var(--btn-primary-bg, #111)", color: "var(--btn-primary-text, white)", border: "none", borderRadius: 10, padding: "9px 14px", fontSize: 13, fontWeight: 600, cursor: "pointer", whiteSpace: "nowrap" }}>{t("new_lead")}</button>
         </div>
       </div>
+
+      {/* Active cadence segment (from a dashboard KPI drill-down) — a removable chip
+          that keeps the drill-down context visible. Only rendered when a segment is
+          active (never on swplaces). */}
+      {cadenceFilter !== "all" && followupsView && (
+        <div style={{ marginBottom: 16 }}>
+          <button onClick={() => setCadenceFilter("all")} style={{
+            display: "inline-flex", alignItems: "center", gap: 8,
+            background: "var(--accent-tint, #F5F0E6)", color: "var(--accent, #8A6D2F)",
+            border: "1px solid var(--accent-tint-strong, #E7DCC4)", borderRadius: 999,
+            padding: "6px 10px 6px 12px", fontSize: 12, fontWeight: 600, cursor: "pointer",
+          }}>
+            {cadenceFilter === "noanswer" ? "No-answer overdue" : cadenceFilter === "overdue" ? "Overdue" : "Due / overdue"}
+            <span aria-hidden style={{ fontSize: 14, lineHeight: 1, opacity: 0.8 }}>×</span>
+          </button>
+        </div>
+      )}
 
       {/* Archived toggle — only for clients with the feature, and only once there's
           something archived. Switches the list below to the hidden leads. */}

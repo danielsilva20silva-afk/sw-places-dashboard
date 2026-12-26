@@ -17,12 +17,14 @@ import LeadRowMobile from "../components/LeadRowMobile";
 import DupBadge from "../components/DupBadge";
 import NextActionCell from "../components/NextActionCell";
 import DueTodayCard from "../components/DueTodayCard";
+import Sparkline from "../components/Sparkline";
+import DashboardCharts from "../components/DashboardCharts";
 import useIsMobile from "../useIsMobile";
 
 // NOTE: the separate ActionsCard was removed from the brandon dashboard in favor
 // of the single "Today" panel (DueTodayCard). The component file is kept for any
 // client that still wants it; swplaces never rendered it (actions flag off).
-export default function DashboardTab({ leads: allLeads, onOpenLead, onStatusChange, onViewAllLeads, calRefreshKey, onCalendarChanged, actionsView, dueList, onLogNoAnswer, onLogNoAnswerEmail, onCompleteAction, calendarActionEvents }) {
+export default function DashboardTab({ leads: allLeads, onOpenLead, onStatusChange, onViewAllLeads, onOpenLeads, calRefreshKey, onCalendarChanged, actionsView, dueList, onLogNoAnswer, onLogNoAnswerEmail, onCompleteAction, calendarActionEvents }) {
   const isMobile = useIsMobile();
   const nextActionFor = (lead) => (actionsView ? (actionsView.get(String(lead.id))?.next || null) : null);
   // Hide contact-less "DM · ANA" entries (reel-flow / logged DMs) from the leads
@@ -199,39 +201,60 @@ export default function DashboardTab({ leads: allLeads, onOpenLead, onStatusChan
     const isToday = (l) => { const d = new Date(l.date), n = new Date(); return d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() && d.getDate() === n.getDate(); };
     const due = dueList || [];
     const overdue = due.filter(d => d.fu && d.fu.isOverdue);
+    // 14-day series for each KPI's underlying lead-set (by creation day) — a real
+    // trend from the loaded data, reusing the same DST-safe bucketer as the chart.
+    const series = (subset) => buildChartData(subset).map((d) => d.leads);
+    const newSet = leads.filter(l => l.status === statusRoles.new);
+    const dueLeads = due.map(d => d.lead);
+    const noAnsLeads = overdue.filter(d => d.lead && d.lead.status === NO_ANSWER_STATUS).map(d => d.lead);
+    const aLeads = leads.filter(l => l.classification === "A");
+    // Each tile deep-links the Leads tab to EXACTLY its segment (drill-down).
     const kpis = [
-      { icon: "🧲", label: t("stat_new"), value: leads.filter(l => l.status === statusRoles.new).length, sub: `${leads.filter(isToday).length} ${t("today").toLowerCase()}`, tone: "default" },
-      { icon: "⏰", label: t("fu_due_today_title"), value: due.length, sub: `${overdue.length} ${t("fu_overdue_suffix")}`, tone: "accent", onClick: () => document.getElementById("due-today")?.scrollIntoView({ behavior: "smooth", block: "start" }) },
-      { icon: "📞", label: "No-answer", value: overdue.filter(d => d.lead && d.lead.status === NO_ANSWER_STATUS).length, sub: t("fu_overdue_suffix"), tone: "danger" },
-      { icon: "🔥", label: `${t("cls_A").split("—")[0].trim()} · ${t("week_suffix")}`, value: leads.filter(l => l.classification === "A" && within(l, 7)).length, sub: t("stat_new_sub"), tone: "accent" },
+      { icon: "🧲", label: t("stat_new"), value: newSet.length, sub: `${leads.filter(isToday).length} ${t("today").toLowerCase()}`, tone: "default", data: series(newSet), query: { status: statusRoles.new } },
+      { icon: "⏰", label: t("fu_due_today_title"), value: due.length, sub: `${overdue.length} ${t("fu_overdue_suffix")}`, tone: "accent", data: series(dueLeads), query: { cadence: "due" } },
+      { icon: "📞", label: "No-answer", value: noAnsLeads.length, sub: t("fu_overdue_suffix"), tone: "danger", data: series(noAnsLeads), query: { cadence: "noanswer" } },
+      { icon: "🔥", label: `${t("cls_A").split("—")[0].trim()} · ${t("week_suffix")}`, value: aLeads.filter(l => within(l, 7)).length, sub: t("stat_new_sub"), tone: "accent", data: series(aLeads), query: { classification: "A", period: "7d" } },
     ];
     const toneColor = (tone, v) => tone === "danger" ? (v > 0 ? "var(--danger, #DC2626)" : "var(--text-strong, #111)") : tone === "accent" ? "var(--accent, #111)" : "var(--text-strong, #111)";
+    const sparkColor = (tone) => tone === "danger" ? (dark ? "#FF7382" : "#DC2626") : tone === "accent" ? GOLD : (dark ? "#8C867C" : "#9CA3AF");
+    const openSeg = (q) => { if (onOpenLeads) onOpenLeads(q); };
     const kpiBlock = (
       <div key="kpi" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: 12, marginBottom: 20 }}>
-        {kpis.map((k) => (
-          <div key={k.label} onClick={k.onClick} role={k.onClick ? "button" : undefined} tabIndex={k.onClick ? 0 : undefined}
-            onKeyDown={k.onClick ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); k.onClick(); } } : undefined}
-            style={{ background: "var(--surface, white)", borderRadius: "var(--radius-card, 16px)", padding: "16px 18px 15px", border: "1px solid var(--border, #EBEBEB)", boxShadow: "var(--shadow-card, none)", cursor: k.onClick ? "pointer" : "default", transition: "border-color .15s, background .15s" }}
-            onMouseEnter={k.onClick ? (e) => { e.currentTarget.style.borderColor = "var(--border-strong, #DDD)"; e.currentTarget.style.background = "var(--surface-2, #FFF)"; } : undefined}
-            onMouseLeave={k.onClick ? (e) => { e.currentTarget.style.borderColor = "var(--border, #EBEBEB)"; e.currentTarget.style.background = "var(--surface, white)"; } : undefined}
+        {kpis.map((k) => {
+          const clickable = !!onOpenLeads;
+          const go = clickable ? () => openSeg(k.query) : undefined;
+          return (
+          <div key={k.label} className="b-glass" onClick={go} role={clickable ? "button" : undefined} tabIndex={clickable ? 0 : undefined}
+            onKeyDown={clickable ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } } : undefined}
+            style={{ background: "var(--surface, white)", borderRadius: "var(--radius-card, 16px)", padding: "16px 18px 15px", border: "1px solid var(--border, #EBEBEB)", boxShadow: "var(--shadow-card, none)", cursor: clickable ? "pointer" : "default", transition: "border-color .15s, background .15s" }}
+            onMouseEnter={clickable ? (e) => { e.currentTarget.style.borderColor = "var(--border-strong, #DDD)"; e.currentTarget.style.background = "var(--surface-2, #FFF)"; } : undefined}
+            onMouseLeave={clickable ? (e) => { e.currentTarget.style.borderColor = "var(--border, #EBEBEB)"; e.currentTarget.style.background = "var(--surface, white)"; } : undefined}
           >
             <div style={{ display: "flex", alignItems: "center", gap: 8, margin: "0 0 12px" }}>
               <span aria-hidden style={{ width: 26, height: 26, flexShrink: 0, display: "inline-flex", alignItems: "center", justifyContent: "center", borderRadius: 8, background: "var(--accent-tint, #F5F0E6)", fontSize: 13 }}>{k.icon}</span>
               <p style={{ fontSize: 10.5, color: "var(--text-muted, #999)", textTransform: "uppercase", letterSpacing: "0.5px", margin: 0, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{k.label}</p>
             </div>
-            <p style={{ fontSize: 34, fontWeight: 800, color: toneColor(k.tone, k.value), letterSpacing: "-1.5px", margin: "0 0 4px", lineHeight: 1, fontVariantNumeric: "tabular-nums" }}>{k.value}</p>
-            <p style={{ fontSize: 11, color: "var(--text-faint, #BBB)", margin: 0 }}>{k.sub}</p>
+            <div style={{ display: "flex", alignItems: "flex-end", justifyContent: "space-between", gap: 10 }}>
+              <div style={{ minWidth: 0 }}>
+                <p style={{ fontSize: 34, fontWeight: 800, color: toneColor(k.tone, k.value), letterSpacing: "-1.5px", margin: "0 0 4px", lineHeight: 1, fontVariantNumeric: "tabular-nums" }}>{k.value}</p>
+                <p style={{ fontSize: 11, color: "var(--text-faint, #BBB)", margin: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{k.sub}</p>
+              </div>
+              <div style={{ width: 84, height: 30, flexShrink: 0, opacity: 0.95 }} aria-hidden>
+                <Sparkline values={k.data} color={sparkColor(k.tone)} width={84} height={30} />
+              </div>
+            </div>
           </div>
-        ))}
+          );
+        })}
       </div>
     );
+    const chartsBlock = <DashboardCharts key="charts" leads={leads} chartData={chartData} />;
     return (
       <>
         {kpiBlock}
+        {chartsBlock}
         {dueBlock}
         {recentBlock}
-        {statsBlock}
-        {chartBlock}
         {calendarBlock}
       </>
     );

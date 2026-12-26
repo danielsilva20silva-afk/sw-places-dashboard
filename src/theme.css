@@ -78,6 +78,30 @@
   --teal: #5FD6C6;    --teal-bg: rgba(20,184,166,0.15);  --teal-border: rgba(20,184,166,0.30);
 }
 
+/* ── Real glass for the main brandon surfaces (Round 2) ──────────────────────
+   Applied via className="b-glass" ALONGSIDE the existing inline styles. swplaces
+   never sets data-theme, so none of these rules match → the class is inert there
+   and those surfaces stay byte-identical. Blur lives ONLY here (KPI tiles, chart
+   cards, pipeline columns, the lead modal) — never on the many scrolling rows.
+   The top inner highlight is drawn on a ::before overlay (pointer-events:none) so
+   it never conflicts with the element's inline `background`/`boxShadow`. */
+:root[data-theme="brandon-dark"] .b-glass {
+  backdrop-filter: saturate(150%) blur(16px);
+  -webkit-backdrop-filter: saturate(150%) blur(16px);
+  position: relative;
+}
+:root[data-theme="brandon-dark"] .b-glass::before {
+  content: ""; position: absolute; inset: 0; border-radius: inherit;
+  pointer-events: none; z-index: 0;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.09);
+}
+/* Keep real content above the highlight overlay. */
+:root[data-theme="brandon-dark"] .b-glass > * { position: relative; z-index: 1; }
+/* Softer corners on phones (reference reduces radius on mobile). */
+@media (max-width: 640px) {
+  :root[data-theme="brandon-dark"] .b-glass { border-radius: 14px; }
+}
+
 /* Page/overscroll background so the dark theme extends past the app content */
 :root[data-theme="brandon-dark"] body { background: #0C0B0A; }
 

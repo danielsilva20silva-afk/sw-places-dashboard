@@ -40,6 +40,11 @@ export default function Dashboard({ onLogout }) {
   const [loading, setLoading] = useState(true);
   const [drawerLead, setDrawerLead] = useState(null);
   const [activeTab, setActiveTab] = useState("dashboard");
+  // Deep-link context: a KPI tile on the dashboard opens the Leads tab pre-filtered
+  // to its exact segment (brandon drill-down). null = normal (unfiltered) Leads
+  // view. Cleared whenever the Leads tab is opened any other way (nav/view-all), so
+  // a stale segment never sticks. swplaces never sets one (no KPI tiles).
+  const [leadsQuery, setLeadsQuery] = useState(null);
   const [seenLeadIds, setSeenLeadIds] = useState([]);
   const [upcomingEvents, setUpcomingEvents] = useState([]);
   const [calReload, setCalReload] = useState(0);
@@ -632,7 +637,7 @@ export default function Dashboard({ onLogout }) {
       setLeads(ls => ls.some(l => String(l.id) === String(lead.id))
         ? ls.map(l => String(l.id) === String(lead.id) ? lead : l)
         : [lead, ...ls]);
-      setActiveTab("leads");
+      selectTab("leads");
       setDrawerLead(lead);
       return { ok: true };
     } catch (e) {
@@ -651,6 +656,15 @@ export default function Dashboard({ onLogout }) {
   const tabs = ALL_TABS.filter(([key]) => hasFeature(tabFeature(key)));
   const shownTab = hasFeature(tabFeature(activeTab)) ? activeTab : (tabs[0]?.[0] || "dashboard");
 
+  // Tab navigation. Any ordinary tab switch clears a pending Leads deep-link so a
+  // previously-clicked KPI segment never leaks into a later manual visit.
+  const selectTab = (tab) => { setLeadsQuery(null); setActiveTab(tab); };
+  // KPI drill-down: open the Leads tab pre-filtered to one segment (brandon only).
+  const openLeadsFiltered = (query) => { setLeadsQuery(query || null); setActiveTab("leads"); };
+  // Stable key so LeadsTab re-initialises its filters from a NEW deep-link, but
+  // doesn't remount between ordinary visits (query null → key "none").
+  const leadsQueryKey = leadsQuery ? JSON.stringify(leadsQuery) : "none";
+
   // Notifications panel: full-width sheet on mobile (never clipped), anchored dropdown on desktop
   const notifPanelStyle = isMobile
     ? { position: "fixed", top: "calc(60px + env(safe-area-inset-top))", left: 12, right: 12, zIndex: 200, background: "var(--pop-bg, white)", border: "1px solid var(--border, transparent)", borderRadius: 16, overflow: "hidden", boxShadow: "var(--shadow-pop, 0 12px 48px rgba(0,0,0,0.15), 0 0 0 1px rgba(0,0,0,0.06))" }
@@ -661,7 +675,7 @@ export default function Dashboard({ onLogout }) {
       {/* Header */}
       <div style={{ background: "var(--header-bg, #111)", borderBottom: "1px solid var(--header-border, transparent)", backdropFilter: "var(--header-blur, none)", WebkitBackdropFilter: "var(--header-blur, none)", position: "sticky", top: 0, zIndex: 40, paddingTop: "env(safe-area-inset-top)" }}>
         <div style={{ maxWidth: 1200, margin: "0 auto", padding: "0 calc(16px + env(safe-area-inset-right)) 0 calc(16px + env(safe-area-inset-left))", display: "flex", alignItems: "center", justifyContent: "space-between", height: 54 }}>
-          <div onClick={() => setActiveTab("dashboard")} title="Ir para o Dashboard"
+          <div onClick={() => selectTab("dashboard")} title="Ir para o Dashboard"
             onMouseEnter={e => e.currentTarget.style.opacity = "0.75"}
             onMouseLeave={e => e.currentTarget.style.opacity = "1"}
             style={{ display: "flex", alignItems: "center", gap: 10, cursor: "pointer", transition: "opacity 0.15s" }}>
@@ -671,7 +685,7 @@ export default function Dashboard({ onLogout }) {
           {!isMobile && (
             <div style={{ display: "flex", gap: 2 }}>
               {tabs.map(([tab, label]) => (
-                <button key={tab} onClick={() => setActiveTab(tab)} style={{
+                <button key={tab} onClick={() => selectTab(tab)} style={{
                   padding: "5px 14px", borderRadius: 8, fontSize: 13, fontWeight: 500, border: "none", cursor: "pointer",
                   background: shownTab ===tab ? "rgba(255,255,255,0.12)" : "transparent",
                   color: shownTab ===tab ? "white" : "rgba(255,255,255,0.4)",
@@ -770,7 +784,7 @@ export default function Dashboard({ onLogout }) {
                 )}
 
                 <div style={{ padding: "12px 18px", borderTop: "1px solid var(--border-soft, #F0F0F0)" }}>
-                  <button onClick={() => { setActiveTab("leads"); setNotifOpen(false); }} style={{
+                  <button onClick={() => { selectTab("leads"); setNotifOpen(false); }} style={{
                     width: "100%", background: "var(--btn-primary-bg, #111)", color: "var(--btn-primary-text, white)", border: "none",
                     borderRadius: 10, padding: "10px", fontSize: 13, fontWeight: 600, cursor: "pointer",
                   }}>{t("notif_view_all")}</button>
@@ -800,7 +814,7 @@ export default function Dashboard({ onLogout }) {
                     boxShadow: "var(--shadow-pop, 0 12px 48px rgba(0,0,0,0.15), 0 0 0 1px rgba(0,0,0,0.06))",
                   }}>
                     {tabs.map(([tab, label]) => (
-                      <button key={tab} onClick={() => { setActiveTab(tab); setMenuOpen(false); }} style={{
+                      <button key={tab} onClick={() => { selectTab(tab); setMenuOpen(false); }} style={{
                         display: "block", width: "100%", textAlign: "left", padding: "12px 16px",
                         border: "none", cursor: "pointer", fontSize: 14,
                         background: shownTab ===tab ? "var(--surface-2, #F8F7F4)" : "transparent",
@@ -835,7 +849,8 @@ export default function Dashboard({ onLogout }) {
                 leads={activeLeads}
                 onOpenLead={setDrawerLead}
                 onStatusChange={changeStatus}
-                onViewAllLeads={() => setActiveTab("leads")}
+                onViewAllLeads={() => selectTab("leads")}
+                onOpenLeads={openLeadsFiltered}
                 calRefreshKey={calReload}
                 onCalendarChanged={() => setCalReload(r => r + 1)}
                 actionsView={actionsView}
@@ -848,7 +863,7 @@ export default function Dashboard({ onLogout }) {
             )}
 
             {shownTab ==="leads" && (
-              <LeadsTab leads={activeLeads} onOpenLead={setDrawerLead} onStatusChange={changeStatus} onCreateLead={addLead} actionsView={actionsView} archiveOn={archiveOn} archivedLeads={archivedLeads} onUnarchive={unarchiveLead} onApplyClassifications={applyClassifications} />
+              <LeadsTab key={leadsQueryKey} leads={activeLeads} onOpenLead={setDrawerLead} onStatusChange={changeStatus} onCreateLead={addLead} actionsView={actionsView} archiveOn={archiveOn} archivedLeads={archivedLeads} onUnarchive={unarchiveLead} onApplyClassifications={applyClassifications} initialFilters={leadsQuery} followupsView={followupCadenceOn ? followupsView : null} />
             )}
 
             {shownTab ==="ads" && <AdsTab />}
