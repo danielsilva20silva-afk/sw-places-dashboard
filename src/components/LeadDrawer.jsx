@@ -18,6 +18,8 @@ import DuplicateCandidates from "./DuplicateCandidates";
 import MergedRecords from "./MergedRecords";
 import MergedNotes from "./MergedNotes";
 import NextActions from "./NextActions";
+import ActivityTimeline from "./ActivityTimeline";
+import useIsMobile from "../useIsMobile";
 
 // Per-client WhatsApp message for the "Sem resposta" button (empty when the
 // client hasn't configured one → the button is hidden).
@@ -31,7 +33,13 @@ const fieldInput = {
 };
 const fieldLabel = { fontSize: 10, color: "var(--text-muted, #888)", textTransform: "uppercase", letterSpacing: "0.5px", margin: "0 0 5px" };
 
-export default function LeadDrawer({ lead, onClose, onUpdate, onDelete, onRequestMeeting, candidates, onMerge, onUnmerge, followup, onLogNoAnswer, onLogNoAnswerEmail, onDeleteAttempt, leadActions, contactLog, onActionCreate, onActionEdit, onActionComplete, onActionDelete, archiveEnabled, isArchived, onArchive, onUnarchive }) {
+export default function LeadDrawer({ lead, onClose, onUpdate, onDelete, onRequestMeeting, candidates, onMerge, onUnmerge, followup, onLogNoAnswer, onLogNoAnswerEmail, onDeleteAttempt, leadActions, contactLog, onActionCreate, onActionEdit, onActionComplete, onActionDelete, archiveEnabled, isArchived, onArchive, onUnarchive, modal = false, onPrev, onNext, navInfo }) {
+  // brandon renders the lead as a centered glass modal; every other client keeps
+  // the right-side drawer. `modal` is the single gate: when false the markup and
+  // styles below are byte-identical to the original drawer. On a phone the modal
+  // becomes a full-screen sheet.
+  const isMobileView = useIsMobile();
+  const mobileModal = modal && isMobileView;
   const [name, setName] = useState(lead.name || "");
   const [email, setEmail] = useState(lead.email || "");
   const [phone, setPhone] = useState(lead.phone || "");
@@ -196,6 +204,23 @@ export default function LeadDrawer({ lead, onClose, onUpdate, onDelete, onReques
 
   const handleClose = () => { clearTimeout(timerRef.current); flushText(); onClose(); };
 
+  // Modal-only keyboard: Esc closes; ←/→ step through the filtered list (unless a
+  // text field is focused). Non-modal drawer keeps no global key handler.
+  useEffect(() => {
+    if (!modal) return;
+    const onKey = (e) => {
+      if (e.key === "Escape") { e.preventDefault(); handleClose(); return; }
+      const el = e.target;
+      const typing = el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable);
+      if (typing) return;
+      if (e.key === "ArrowLeft" && onPrev) { e.preventDefault(); onPrev(); }
+      else if (e.key === "ArrowRight" && onNext) { e.preventDefault(); onNext(); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [modal, onPrev, onNext]);
+
   const retry = () => { if (lastPatchRef.current) persist(lastPatchRef.current); };
 
   const handleDelete = async () => {
@@ -318,20 +343,48 @@ export default function LeadDrawer({ lead, onClose, onUpdate, onDelete, onReques
   // an overflow-clipped ancestor gets detached from the touch layer — the whole
   // drawer (scroll + × button) goes dead — while normal Safari/Chrome composite it
   // fine. Rendering at the body level removes that ancestor entirely.
-  return createPortal(
-    <div style={{ position: "fixed", inset: 0, zIndex: 50, display: "flex", justifyContent: "flex-end" }} onClick={handleClose}>
-      <div style={{ position: "absolute", inset: 0, background: "var(--overlay, rgba(0,0,0,0.3))", backdropFilter: "blur(2px)" }} />
-      <div style={{
-        position: "relative", background: "var(--pop-bg, white)", width: "100%", maxWidth: 420,
+  // Overlay + panel styles. The non-modal branch is the exact original literal, so
+  // swplaces (and every drawer client) renders identically; the modal branch
+  // centers a bounded glass dialog, full-screen on a phone.
+  const overlayStyle = modal
+    ? { position: "fixed", inset: 0, zIndex: 50, display: "flex", justifyContent: "center", alignItems: mobileModal ? "stretch" : "center", padding: mobileModal ? 0 : "24px", boxSizing: "border-box" }
+    : { position: "fixed", inset: 0, zIndex: 50, display: "flex", justifyContent: "flex-end" };
+  const panelStyle = modal
+    ? (mobileModal
+        ? { position: "relative", background: "var(--pop-bg, white)", width: "100%", height: "100%", overflowY: "auto", WebkitOverflowScrolling: "touch", overscrollBehavior: "contain", boxShadow: "var(--shadow-pop, 0 8px 40px rgba(0,0,0,0.1))", display: "flex", flexDirection: "column" }
+        : { position: "relative", background: "var(--pop-bg, white)", width: "100%", maxWidth: 780, maxHeight: "92vh", borderRadius: "var(--radius-card, 18px)", overflow: "hidden", overflowY: "auto", WebkitOverflowScrolling: "touch", overscrollBehavior: "contain", boxShadow: "var(--shadow-pop, 0 24px 80px rgba(0,0,0,0.35))", display: "flex", flexDirection: "column" })
+    : { position: "relative", background: "var(--pop-bg, white)", width: "100%", maxWidth: 420,
         height: "100%", overflowY: "auto", WebkitOverflowScrolling: "touch", overscrollBehavior: "contain",
         boxShadow: "var(--shadow-pop, -8px 0 40px rgba(0,0,0,0.1))",
-        display: "flex", flexDirection: "column",
-      }} onClick={e => e.stopPropagation()}>
+        display: "flex", flexDirection: "column" };
+  const navBtn = (enabled) => ({ background: "var(--surface-2, #F5F5F5)", border: "none", borderRadius: 8, width: 28, height: 28, fontSize: 17, lineHeight: 1, color: enabled ? "var(--text, #333)" : "var(--text-faint, #CCC)", cursor: enabled ? "pointer" : "default", display: "flex", alignItems: "center", justifyContent: "center" });
+  const headerIcon = (bg) => ({ width: 34, height: 34, flexShrink: 0, display: "inline-flex", alignItems: "center", justifyContent: "center", borderRadius: 10, background: bg, color: "white", textDecoration: "none", fontSize: 15 });
+
+  return createPortal(
+    <div style={overlayStyle} onClick={handleClose}>
+      <div style={{ position: "absolute", inset: 0, background: "var(--overlay, rgba(0,0,0,0.3))", backdropFilter: "blur(2px)" }} />
+      <div style={panelStyle} onClick={e => e.stopPropagation()}>
         <div style={{ padding: "calc(20px + env(safe-area-inset-top)) 24px 16px", borderBottom: "1px solid var(--border-soft, #F0F0F0)", position: "sticky", top: 0, background: "var(--pop-bg, white)", zIndex: 10 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 14 }}>
-            <button onClick={handleClose} style={{ background: "var(--surface-2, #F5F5F5)", border: "none", borderRadius: 8, width: 28, height: 28, fontSize: 16, color: "var(--text-muted, #888)", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>×</button>
-            <span style={{ fontSize: 12, color: "var(--text-faint, #AAA)" }}>{leadWhen(lead)}</span>
-          </div>
+          {modal ? (
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
+              <button onClick={handleClose} style={{ background: "var(--surface-2, #F5F5F5)", border: "none", borderRadius: 8, width: 28, height: 28, fontSize: 16, color: "var(--text-muted, #888)", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>×</button>
+              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <span style={{ fontSize: 12, color: "var(--text-faint, #AAA)" }}>{leadWhen(lead)}</span>
+                {(onPrev || onNext) && (
+                  <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                    <button onClick={onPrev} disabled={!onPrev} title={t("nav_prev")} style={navBtn(!!onPrev)}>‹</button>
+                    {navInfo && <span style={{ fontSize: 11, color: "var(--text-faint, #AAA)", fontVariantNumeric: "tabular-nums", minWidth: 36, textAlign: "center" }}>{navInfo.index}/{navInfo.total}</span>}
+                    <button onClick={onNext} disabled={!onNext} title={t("nav_next")} style={navBtn(!!onNext)}>›</button>
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 14 }}>
+              <button onClick={handleClose} style={{ background: "var(--surface-2, #F5F5F5)", border: "none", borderRadius: 8, width: 28, height: 28, fontSize: 16, color: "var(--text-muted, #888)", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>×</button>
+              <span style={{ fontSize: 12, color: "var(--text-faint, #AAA)" }}>{leadWhen(lead)}</span>
+            </div>
+          )}
           <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
             <Avatar name={name} size={48} />
             <div style={{ minWidth: 0 }}>
@@ -349,9 +402,24 @@ export default function LeadDrawer({ lead, onClose, onUpdate, onDelete, onReques
               ) : null}
             </div>
           </div>
+          {/* Modal-only: status + classification + Call/WhatsApp/Email kept in the
+              sticky header so they stay reachable while the body scrolls. */}
+          {modal && (
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginTop: 14 }}>
+              <span style={{ ...solidChipStyle(STATUS_CONFIG[status] || {}), padding: "4px 11px", borderRadius: 999, fontSize: 11, fontWeight: 600 }}>{status}</span>
+              {classification && CLASSIFICATION_CONFIG[classification] && (
+                <span style={{ ...solidChipStyle(CLASSIFICATION_CONFIG[classification]), padding: "4px 11px", borderRadius: 999, fontSize: 11, fontWeight: 600 }}>{CLASSIFICATION_CONFIG[classification].emoji} {classification}</span>
+              )}
+              <span style={{ flex: 1, minWidth: 8 }} />
+              {phoneOk && <a href={`tel:${phone}`} title={t("act_call")} style={headerIcon("#16A34A")}>📞</a>}
+              {phoneOk && <a href={`https://wa.me/${waNumber(phone)}`} target="_blank" rel="noreferrer" title={t("act_whatsapp")} style={headerIcon("#25D366")}>💬</a>}
+              {emailOk && <a href={emailHref(email)} {...(emailOpensNewTab ? { target: "_blank", rel: "noopener noreferrer" } : {})} title={t("act_email")} style={headerIcon("#2563EB")}>✉️</a>}
+              {igOk && <a href={`https://instagram.com/${igHandle}`} target="_blank" rel="noopener noreferrer" title={t("act_instagram")} style={headerIcon("#C13584")}>📷</a>}
+            </div>
+          )}
         </div>
         <div style={{ padding: "20px 24px", flex: 1, display: "flex", flexDirection: "column", gap: 20 }}>
-          {(phoneOk || emailOk || igOk) ? (
+          {!modal && ((phoneOk || emailOk || igOk) ? (
             <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
               {phoneOk && (
                 <a href={`tel:${phone}`} style={{ flex: 1, minWidth: 120, display: "flex", alignItems: "center", justifyContent: "center", gap: 8, background: "#16A34A", color: "white", borderRadius: 12, padding: "12px", textDecoration: "none", fontSize: 13, fontWeight: 600 }}>📞 {t("act_call")}</a>
@@ -368,7 +436,7 @@ export default function LeadDrawer({ lead, onClose, onUpdate, onDelete, onReques
             </div>
           ) : (
             <div style={{ display: "flex", alignItems: "center", justifyContent: "center", background: "var(--surface-2, #F8F7F4)", color: "var(--text-faint, #AAA)", borderRadius: 12, padding: "12px", fontSize: 13, fontWeight: 500 }}>{t("no_contact")}</div>
-          )}
+          ))}
           {isAnaSubscriber && (
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, background: "var(--surface-2, #F8F7F4)", borderRadius: 12, padding: "12px 14px" }}>
               <div style={{ minWidth: 0 }}>
@@ -524,6 +592,9 @@ export default function LeadDrawer({ lead, onClose, onUpdate, onDelete, onReques
               </div>
             )
           )}
+          {/* Activity feed (modal/brandon only): dated notes + status-change actions,
+              merged newest-first. Read-only overview above the editable notes. */}
+          {modal && <ActivityTimeline notes={manualNotes} contactLog={contactLog || []} />}
           {isMerged ? (
             <MergedNotes
               primaryNotes={manualNotes}

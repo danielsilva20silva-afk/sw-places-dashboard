@@ -39,6 +39,15 @@ export default function Dashboard({ onLogout }) {
   const [leads, setLeads] = useState([]);
   const [loading, setLoading] = useState(true);
   const [drawerLead, setDrawerLead] = useState(null);
+  // Ordered id list behind the open lead (the currently filtered list / pipeline
+  // order) so the brandon modal can step prev/next without closing. null = opened
+  // without a list (notifications, etc.) → no arrows.
+  const [drawerList, setDrawerList] = useState(null);
+  // Open a lead, optionally recording the list it came from for modal prev/next.
+  const openLead = (lead, list) => {
+    setDrawerList(Array.isArray(list) && list.length ? list.map((l) => String(l.id)) : null);
+    setDrawerLead(lead);
+  };
   const [activeTab, setActiveTab] = useState("dashboard");
   // Deep-link context: a KPI tile on the dashboard opens the Leads tab pre-filtered
   // to its exact segment (brandon drill-down). null = normal (unfiltered) Leads
@@ -847,7 +856,7 @@ export default function Dashboard({ onLogout }) {
             {shownTab ==="dashboard" && (
               <DashboardTab
                 leads={activeLeads}
-                onOpenLead={setDrawerLead}
+                onOpenLead={openLead}
                 onStatusChange={changeStatus}
                 onViewAllLeads={() => selectTab("leads")}
                 onOpenLeads={openLeadsFiltered}
@@ -863,7 +872,7 @@ export default function Dashboard({ onLogout }) {
             )}
 
             {shownTab ==="leads" && (
-              <LeadsTab key={leadsQueryKey} leads={activeLeads} onOpenLead={setDrawerLead} onStatusChange={changeStatus} onCreateLead={addLead} actionsView={actionsView} archiveOn={archiveOn} archivedLeads={archivedLeads} onUnarchive={unarchiveLead} onApplyClassifications={applyClassifications} initialFilters={leadsQuery} followupsView={followupCadenceOn ? followupsView : null} />
+              <LeadsTab key={leadsQueryKey} leads={activeLeads} onOpenLead={openLead} onStatusChange={changeStatus} onCreateLead={addLead} actionsView={actionsView} archiveOn={archiveOn} archivedLeads={archivedLeads} onUnarchive={unarchiveLead} onApplyClassifications={applyClassifications} initialFilters={leadsQuery} followupsView={followupCadenceOn ? followupsView : null} />
             )}
 
             {shownTab ==="ads" && <AdsTab />}
@@ -892,11 +901,29 @@ export default function Dashboard({ onLogout }) {
         const mergeSig = (dedupeOn && active.__merged)
           ? active.mergedSecondaries.map((s) => String(s.lead.id)).sort().join(",")
           : "";
+        // brandon shows the lead as a centered modal and can step through the list
+        // it was opened from (drawerList); other clients keep the side drawer.
+        const modalOn = followupCadenceOn;
+        let onPrev, onNext, navInfo;
+        if (modalOn && drawerList && drawerList.length) {
+          const pos = drawerList.indexOf(id);
+          if (pos !== -1) {
+            navInfo = { index: pos + 1, total: drawerList.length };
+            const resolve = (tid) => (dedupeOn && enrichedById && enrichedById.get(tid)) || activeLeads.find(l => String(l.id) === tid) || leads.find(l => String(l.id) === tid);
+            const step = (delta) => { const nid = drawerList[pos + delta]; const nl = nid && resolve(nid); if (nl) setDrawerLead(nl); };
+            if (pos > 0) onPrev = () => step(-1);
+            if (pos < drawerList.length - 1) onNext = () => step(1);
+          }
+        }
         return (
           <LeadDrawer
             key={`${id}|${mergeSig}`}
             lead={active}
-            onClose={() => setDrawerLead(null)}
+            modal={modalOn}
+            onPrev={onPrev}
+            onNext={onNext}
+            navInfo={navInfo}
+            onClose={() => { setDrawerList(null); setDrawerLead(null); }}
             onUpdate={updateLead}
             onDelete={deleteLead}
             onRequestMeeting={requestMeeting}

@@ -385,7 +385,7 @@ export default function LeadsTab({ leads: allLeads, onOpenLead, onStatusChange, 
               <div style={{ fontSize: 32, marginBottom: 12 }}>🗄️</div>{t("arch_empty")}
             </div>
           ) : archived.map((lead, i) => (
-            <div key={lead.id} onClick={() => onOpenLead(lead)} style={{
+            <div key={lead.id} onClick={() => onOpenLead(lead, archived)} style={{
               display: "flex", alignItems: "center", gap: 14, padding: "14px 20px",
               borderBottom: i < archived.length - 1 ? "1px solid var(--border-soft, #F5F5F5)" : "none", cursor: "pointer",
               borderRadius: `${i === 0 ? "16px 16px" : "0 0"} ${i === archived.length - 1 ? "16px 16px" : "0 0"}`,
@@ -431,7 +431,7 @@ export default function LeadsTab({ leads: allLeads, onOpenLead, onStatusChange, 
             <LeadRowMobile
               key={lead.id}
               lead={lead}
-              onOpen={onOpenLead}
+              onOpen={(l) => onOpenLead(l, sorted)}
               onStatusChange={onStatusChange}
               showNotesIcon
               nextAction={nextActionFor(lead)}
@@ -442,7 +442,7 @@ export default function LeadsTab({ leads: allLeads, onOpenLead, onStatusChange, 
               }}
             />
           ) : (
-          <div key={lead.id} onClick={() => onOpenLead(lead)} style={{
+          <div key={lead.id} onClick={() => onOpenLead(lead, sorted)} style={{
             display: "flex", alignItems: "center", gap: 14, padding: "14px 20px",
             borderBottom: i < sorted.length - 1 ? "1px solid var(--border-soft, #F5F5F5)" : "none", cursor: "pointer",
             borderRadius: `${i === 0 ? "16px 16px" : "0 0"} ${i === sorted.length - 1 ? "16px 16px" : "0 0"}`,
