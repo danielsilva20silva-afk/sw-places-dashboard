@@ -54,3 +54,20 @@ create table if not exists brandon_email_segments (
   conditions jsonb not null default '[]'::jsonb,
   created_at timestamptz not null default now()
 );
+
+-- Brandon's content-calendar notes/requests (Content tab). Brandon leaves a note on
+-- a post, on a day, or a general note; Daniel gets an email per note (best-effort,
+-- see api/brandon-store.js?resource=content-notes) and marks it done with an optional
+-- reply. VIEW-ONLY feature otherwise (the calendar itself is proxied from Silva OS).
+create table if not exists brandon_content_notes (
+  id         uuid primary key default gen_random_uuid(),
+  post_id    text,                                   -- feed post id, or null (day / general note)
+  post_title text,                                   -- snapshot of the post caption/label, for context in the email + list
+  day        date,                                   -- the calendar day a day-note is attached to, or null
+  note       text not null,                          -- Brandon's note / request
+  reply      text,                                   -- Daniel's optional short reply when marking done
+  status     text not null default 'open',           -- open | done
+  created_at timestamptz not null default now()
+);
+create index if not exists brandon_content_notes_status_idx on brandon_content_notes(status);
+create index if not exists brandon_content_notes_created_idx on brandon_content_notes(created_at desc);

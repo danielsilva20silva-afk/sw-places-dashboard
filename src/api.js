@@ -275,6 +275,42 @@ export async function getContentCalendar() {
   }
 }
 
+// ── content notes (Brandon's notes/requests on the content calendar) ──
+const CONTENT_NOTES_URL = "/api/brandon-store?resource=content-notes";
+// GET → array of notes (newest first). Soft-fails to [] so the Content tab still
+// renders the calendar if the notes table isn't set up or the request errors.
+export async function getContentNotes() {
+  try {
+    const res = await fetch(CONTENT_NOTES_URL);
+    const data = await res.json().catch(() => null);
+    return Array.isArray(data) ? data : [];
+  } catch {
+    return [];
+  }
+}
+// POST → the saved note row. Throws on error so the composer can surface it.
+export async function createContentNote({ note, post_id = null, post_title = null, day = null }) {
+  const res = await fetch(CONTENT_NOTES_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ note, post_id, post_title, day }),
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new Error((data && data.error) || "Couldn't save the note.");
+  return data;
+}
+// PATCH → the updated note row (mark done and/or reply).
+export async function updateContentNote({ id, status, reply }) {
+  const res = await fetch(`${CONTENT_NOTES_URL}&id=${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id, status, reply }),
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new Error((data && data.error) || "Couldn't update the note.");
+  return data;
+}
+
 // ── WhatsApp templates (manager UI) ──
 // GET templates → ALL rows (full shape, incl. inactive). Throws on error.
 export async function getWaTemplates() {
