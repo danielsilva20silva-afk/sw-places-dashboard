@@ -51,9 +51,6 @@ export default function DashboardCharts({ leads = [], chartData = [] }) {
     color: (STATUS_CONFIG[f.statuses[0]] || {}).dot || GOLD,
   }));
   const funnelMax = Math.max(...funnel.map((f) => f.value), 1);
-  // The busiest stage is highlighted (full-strength bar + a value tag); the rest
-  // sit back a touch so the eye lands on where the pipeline is thickest.
-  const funnelTop = funnel.reduce((best, f, i, arr) => (f.value > arr[best].value ? i : best), 0);
 
   return (
     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(270px, 1fr))", gap: 12, marginBottom: 20 }}>
@@ -115,22 +112,18 @@ export default function DashboardCharts({ leads = [], chartData = [] }) {
         <p style={TITLE}>Pipeline</p>
         <p style={SUB}>Leads by stage</p>
         <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", justifyContent: "center", gap: 10, marginTop: 6 }}>
-          {funnel.map((f, i) => {
-            const top = i === funnelTop && f.value > 0;
-            return (
+          {funnel.map((f) => (
             <div key={f.label} style={{ display: "flex", alignItems: "center", gap: 10 }}>
-              <span style={{ width: 66, flexShrink: 0, fontSize: 11, color: top ? "var(--text, #111)" : "var(--text-muted, #888)", fontWeight: top ? 700 : 400, textAlign: "right", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{f.label}</span>
+              <span style={{ width: 66, flexShrink: 0, fontSize: 11, color: "var(--text-muted, #888)", fontWeight: 500, textAlign: "right", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{f.label}</span>
               <div style={{ flex: 1, height: 18, background: trackC, borderRadius: 999, overflow: "hidden", position: "relative" }}>
-                <div style={{ width: `${Math.max((f.value / funnelMax) * 100, f.value > 0 ? 6 : 0)}%`, height: "100%", background: f.color, borderRadius: 999, opacity: top ? 1 : 0.78, transition: "width .3s" }} />
+                {/* Fill is clipped to the track: matches its height exactly, inherits its
+                    radius, and never exceeds 100% so the busiest stage can't bleed past
+                    the rounded end or under the count. */}
+                <div style={{ width: `${Math.max((f.value / funnelMax) * 100, f.value > 0 ? 6 : 0)}%`, maxWidth: "100%", height: "100%", background: f.color, borderRadius: "inherit", transition: "width .3s" }} />
               </div>
-              {top ? (
-                <span style={{ flexShrink: 0, fontSize: 11, fontWeight: 800, color: "var(--text-strong, #111)", background: "var(--surface-3, #ECECEC)", borderRadius: 999, padding: "1px 8px", fontVariantNumeric: "tabular-nums" }}>{f.value}</span>
-              ) : (
-                <span style={{ width: 22, flexShrink: 0, fontSize: 12, fontWeight: 700, color: "var(--text, #111)", textAlign: "right", fontVariantNumeric: "tabular-nums" }}>{f.value}</span>
-              )}
+              <span style={{ width: 22, flexShrink: 0, fontSize: 12, fontWeight: 700, color: "var(--text, #111)", textAlign: "right", fontVariantNumeric: "tabular-nums" }}>{f.value}</span>
             </div>
-            );
-          })}
+          ))}
         </div>
       </div>
     </div>

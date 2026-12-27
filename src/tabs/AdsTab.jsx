@@ -510,7 +510,7 @@ function PlatformSplit({ platforms }) {
             <span style={{ color: muted }}>{fmtEur(r.spend)} · {fmtNum(r.leads)} leads</span>
           </div>
           <div style={{ height: 7, background: "var(--surface-inset, #F2EFE9)", borderRadius: 4, overflow: "hidden" }}>
-            <div style={{ width: `${(r.spend / max) * 100}%`, height: "100%", background: GOLD, borderRadius: 4 }} />
+            <div style={{ width: `${(r.spend / max) * 100}%`, maxWidth: "100%", height: "100%", background: GOLD, borderRadius: "inherit" }} />
           </div>
         </div>
       ))}
@@ -661,7 +661,7 @@ function AccountFunnel({ steps }) {
         <div key={label} style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <span style={{ width: 92, flexShrink: 0, fontSize: 11.5, color: "var(--text-muted, #6B7280)", textAlign: "right" }}>{label}</span>
           <div style={{ flex: 1, height: 20, background: ink.track, borderRadius: 999, overflow: "hidden", position: "relative" }}>
-            <div style={{ width: `${Math.max((v / top) * 100, v > 0 ? 3 : 0)}%`, height: "100%", background: colors[i % colors.length], borderRadius: 999, transition: "width .3s" }} />
+            <div style={{ width: `${Math.max((v / top) * 100, v > 0 ? 3 : 0)}%`, maxWidth: "100%", height: "100%", background: colors[i % colors.length], borderRadius: "inherit", transition: "width .3s" }} />
           </div>
           <span style={{ width: 54, flexShrink: 0, fontSize: 12, fontWeight: 700, color: "var(--text, #111)", textAlign: "right", fontVariantNumeric: "tabular-nums" }}>{fmtNum(v)}</span>
         </div>
