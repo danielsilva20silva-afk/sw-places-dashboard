@@ -186,13 +186,17 @@ export default function CampaignModal({
   );
 }
 
+// Scrim + surface reuse the same tokens as the LeadDrawer modal so the foreground
+// separates cleanly: --overlay dims the page (theme-aware), a firm blur drops it to
+// texture, and the sheet sits on the solid --pop-bg (NOT the translucent --surface
+// that cards use) with a clear border + --shadow-pop elevation.
 const overlay = {
-  position: "fixed", inset: 0, zIndex: 300, background: "rgba(20,18,14,0.5)",
-  backdropFilter: "blur(2px)", WebkitBackdropFilter: "blur(2px)",
+  position: "fixed", inset: 0, zIndex: 300, background: "var(--overlay, rgba(10,8,6,0.55))",
+  backdropFilter: "blur(6px)", WebkitBackdropFilter: "blur(6px)",
   display: "flex", alignItems: "center", justifyContent: "center", padding: 16,
 };
 const sheet = {
-  background: "var(--surface, #fff)", border: "1px solid var(--border, #E6E2DA)", borderRadius: 18,
+  background: "var(--pop-bg, #fff)", border: "1px solid var(--border, #E6E2DA)", borderRadius: 18,
   boxShadow: "var(--shadow-pop, 0 24px 80px rgba(0,0,0,0.28))",
   width: "min(920px, 100%)", height: "min(720px, 92vh)", display: "flex", flexDirection: "column", overflow: "hidden",
 };
