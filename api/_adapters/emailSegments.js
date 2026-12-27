@@ -65,6 +65,18 @@ function parseAmounts(s) {
   return out;
 }
 
+// A euro amount → band key, using the band thresholds. The ONE source of truth for
+// the thresholds, so listings (which have a numeric price) bucket into the exact same
+// bands the email segments use — essential for auto-matching listings to a segment.
+export function budgetBandForAmount(amount) {
+  const n = Number(amount);
+  if (!isFinite(n) || n <= 0) return "unknown";
+  if (n < 1e6) return "u1";
+  if (n < 2.5e6) return "b1_25";
+  if (n < 5e6) return "b25_5";
+  return "o5";
+}
+
 export function budgetBand(lead) {
   const raw = String(lead?.budget || "").trim();
   if (!raw) return "unknown";
@@ -76,10 +88,7 @@ export function budgetBand(lead) {
   if (nums.length) {
     // A range → its midpoint; a single figure → itself.
     const rep = nums.length > 1 ? (Math.min(...nums) + Math.max(...nums)) / 2 : nums[0];
-    if (rep < 1e6) return "u1";
-    if (rep < 2.5e6) return "b1_25";
-    if (rep < 5e6) return "b25_5";
-    return "o5";
+    return budgetBandForAmount(rep);
   }
   return "unknown";
 }

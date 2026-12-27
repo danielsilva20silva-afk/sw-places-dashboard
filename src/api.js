@@ -245,6 +245,21 @@ export async function deleteEmailSegment(id) {
   return data;
 }
 
+// ── properties (live BSV listings from the external Neon DB) ──
+// GET → { properties:[...], unavailable?:bool }. Any failure → empty + `unavailable`
+// so the Properties tab + campaign picker show a soft notice instead of breaking.
+const PROPERTIES_URL = "/api/brandon-store?resource=properties";
+export async function getProperties() {
+  try {
+    const res = await fetch(PROPERTIES_URL);
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data || !Array.isArray(data.properties)) return { properties: [], unavailable: true };
+    return { properties: data.properties, unavailable: !!data.unavailable, stale: !!data.stale };
+  } catch {
+    return { properties: [], unavailable: true };
+  }
+}
+
 // ── WhatsApp templates (manager UI) ──
 // GET templates → ALL rows (full shape, incl. inactive). Throws on error.
 export async function getWaTemplates() {

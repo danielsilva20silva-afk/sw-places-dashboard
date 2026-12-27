@@ -411,6 +411,7 @@ export default {
     followupCadence: true, // derived follow-up cadence engine + "Due today" panel (src/followups.js)
     adsInsights: true,  // "Ads" page — Meta Ads creative performance × lead quality (api/brandon-store.js?resource=ads-insights)
     emailsEnabled: true, // "Emails" page — audience segments + manual broadcast campaigns via Resend (api/brandon-store.js?resource=email-*)
+    propertiesEnabled: true, // "Properties" page — live BSV listings from the external Neon DB (api/brandon-store.js?resource=properties)
   },
 
   // Brandon's own pipeline (English). STATUS_CONFIG reuses the SW Places colour

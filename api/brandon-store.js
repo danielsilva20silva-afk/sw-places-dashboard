@@ -4,6 +4,8 @@ import { getSheetsContext } from "./_adapters/googleAuth.js";
 import dataAdapter from "./_adapters/index.js";
 import { assembleAdsInsights, metaDatePreset } from "./_adapters/adsInsights.js";
 import { recipientsForSegment, findSegment, makeCustomSegment } from "./_adapters/emailSegments.js";
+import { normalizeListings } from "./_adapters/listings.js";
+import { neon } from "@neondatabase/serverless";
 import { renderCampaignEmail } from "./_adapters/emailTemplate.js";
 import { verifyUnsub, unsubUrl } from "./_emailTokens.js";
 
@@ -1497,6 +1499,57 @@ async function handleEmailSend(req, res, supabase) {
   return res.status(200).json({ ok: true, simulated, sent: sent.length, failed: failed.length, recipientCount: recipients.length, campaignId });
 }
 
+// ── properties (live Blue Sky Villas listings, external READ-ONLY Neon DB) ──
+// GET → { properties:[normalized], count, cached, fetchedAt } | { properties:[],
+// unavailable:true }. The DB belongs to another system: we ONLY SELECT, never write.
+// Degrades gracefully — missing NEON_LISTINGS_URL or an unreachable DB returns a soft
+// `unavailable` flag (the UI shows a notice) instead of crashing. Cached 15 min in a
+// warm per-instance memory cache (same spirit as ads-insights; the dataset is small).
+const PROPERTIES_CACHE_TTL_MS = 15 * 60 * 1000;
+let propertiesCache = null; // { at:number, payload } — survives within one warm lambda
+let neonSql = null;
+function getListingsSql() {
+  const url = process.env.NEON_LISTINGS_URL;
+  if (!url) return null;
+  if (!neonSql) neonSql = neon(url); // fetch-based driver; no persistent connection
+  return neonSql;
+}
+
+async function handleProperties(req, res) {
+  if (req.method !== "GET") {
+    res.setHeader("Allow", "GET");
+    return res.status(405).json({ error: "Method not allowed" });
+  }
+  // Warm cache first.
+  if (propertiesCache && Date.now() - propertiesCache.at < PROPERTIES_CACHE_TTL_MS) {
+    return res.status(200).json({ ...propertiesCache.payload, cached: true });
+  }
+
+  const sql = getListingsSql();
+  if (!sql) {
+    return res.status(200).json({ properties: [], count: 0, unavailable: true, reason: "not-configured" });
+  }
+
+  try {
+    // READ-ONLY. Only the columns the adapter maps; ordered so the warm cache is stable.
+    const rows = await sql`
+      select id, codigo, estado, nome_comercial, titulo_en, titulo_pt, propriedade,
+             zona, tipo, moeda, preco_anunciado, preco_sob_consulta, exclusivo,
+             quartos, casas_banho, suites, area_construida, slug, fotos
+      from public.listings
+      order by preco_anunciado desc nulls last`;
+    const properties = normalizeListings(rows);
+    const payload = { properties, count: properties.length, fetchedAt: new Date().toISOString() };
+    propertiesCache = { at: Date.now(), payload };
+    return res.status(200).json({ ...payload, cached: false });
+  } catch (e) {
+    console.error("[properties] neon query failed:", e?.message);
+    // Serve a stale cache if we have one; otherwise a soft unavailable notice.
+    if (propertiesCache) return res.status(200).json({ ...propertiesCache.payload, cached: true, stale: true });
+    return res.status(200).json({ properties: [], count: 0, unavailable: true, reason: "unreachable" });
+  }
+}
+
 // ── unsubscribe (public, no auth — the token is the proof) ──
 // GET  ?id=<leadId>&t=<hmac> → verify, suppress, show a branded "unsubscribed" page.
 // POST (same params) → RFC 8058 one-click; suppress and return 200 (no body needed).
@@ -1608,9 +1661,24 @@ export default async function handler(req, res) {
   if ((resource === "email-campaigns" || resource === "email-suppression" || resource === "email-send" || resource === "email-segments") && !serverConfig.emailsEnabled) {
     return res.status(403).json({ error: "Emails aren't available for this client." });
   }
-  const KNOWN = ["links", "templates", "greetings", "actions", "archive", "ads-insights", "meta-pull", "email-campaigns", "email-suppression", "email-send", "email-segments"];
+  // Properties feature (live BSV listings from the external Neon DB) — brandon-only.
+  if (resource === "properties" && !serverConfig.propertiesEnabled) {
+    return res.status(403).json({ error: "Properties aren't available for this client." });
+  }
+  const KNOWN = ["links", "templates", "greetings", "actions", "archive", "ads-insights", "meta-pull", "email-campaigns", "email-suppression", "email-send", "email-segments", "properties"];
   if (!KNOWN.includes(resource)) {
-    return res.status(400).json({ error: "resource inválido (usa 'links', 'templates', 'greetings', 'actions', 'archive', 'ads-insights', 'meta-pull', 'email-campaigns', 'email-suppression', 'email-send', 'email-segments' ou 'unsubscribe')." });
+    return res.status(400).json({ error: "resource inválido (usa 'links', 'templates', 'greetings', 'actions', 'archive', 'ads-insights', 'meta-pull', 'email-campaigns', 'email-suppression', 'email-send', 'email-segments', 'properties' ou 'unsubscribe')." });
+  }
+
+  // Properties reads the external Neon DB, not Supabase — route it before the Supabase
+  // context check so it works independently (and degrades on its own if Neon is unset).
+  if (resource === "properties") {
+    try {
+      return await handleProperties(req, res);
+    } catch (err) {
+      console.error("brandon-store [properties] error:", err?.message || err);
+      return res.status(200).json({ properties: [], count: 0, unavailable: true, reason: "error" });
+    }
   }
 
   // Supabase configured? (missing env → friendly, never a crash)

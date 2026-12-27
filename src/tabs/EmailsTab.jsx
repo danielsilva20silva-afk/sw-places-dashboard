@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo, useCallback } from "react";
 import { GOLD } from "../constants";
 import * as api from "../api";
 import { computeSegments, computeCustomSegments, makeCustomSegment, recipientsForSegment } from "../../api/_adapters/emailSegments";
+import { autoMatchListings, listingToCampaignProperty } from "../../api/_adapters/listings";
 import { renderCampaignEmail } from "../../api/_adapters/emailTemplate";
 import CampaignModal from "../components/CampaignModal";
 import SegmentModal from "../components/SegmentModal";
@@ -70,6 +71,7 @@ export default function EmailsTab({ leads = [], suppressedIds }) {
   const [suppressed, setSuppressed] = useState(() => new Set((suppressedIds || []).map(String)));
   const [campaigns, setCampaigns] = useState([]);
   const [customRows, setCustomRows] = useState([]); // user-defined segments from the DB
+  const [listings, setListings] = useState([]); // live BSV listings for the composer
   const [setupNeeded, setSetupNeeded] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -82,12 +84,13 @@ export default function EmailsTab({ leads = [], suppressedIds }) {
 
   const refresh = useCallback(async () => {
     setLoading(true);
-    const [camp, supp, segs] = await Promise.all([api.getEmailCampaigns(), api.getEmailSuppression(), api.getEmailSegments()]);
+    const [camp, supp, segs, props] = await Promise.all([api.getEmailCampaigns(), api.getEmailSuppression(), api.getEmailSegments(), api.getProperties()]);
     setCampaigns(camp.campaigns || []);
     setSetupNeeded(!!camp.setupNeeded);
     setUnavailable(!!camp.unavailable);
     setSuppressed(new Set((supp || []).map(String)));
     setCustomRows(Array.isArray(segs) ? segs : []);
+    setListings(Array.isArray(props?.properties) ? props.properties : []);
     setLoading(false);
   }, []);
 
@@ -226,6 +229,9 @@ export default function EmailsTab({ leads = [], suppressedIds }) {
           initialSegmentKey={modal.segmentKey}
           segments={allSegments}
           customSegments={customSegObjs}
+          listings={listings}
+          autoMatchListings={autoMatchListings}
+          listingToCampaignProperty={listingToCampaignProperty}
           onClose={() => setModal(null)}
           onSent={onSent}
           recipientsForSegment={recipientsForSegment}

@@ -21,6 +21,7 @@ const emptyProp = () => ({ photo: "", title: "", price: "", location: "", link: 
 
 export default function CampaignModal({
   leads, suppressed, initialSegmentKey, segments, customSegments = [],
+  listings = [], autoMatchListings, listingToCampaignProperty,
   onClose, onSent, recipientsForSegment, renderCampaignEmail,
 }) {
   const [segmentKey, setSegmentKey] = useState(initialSegmentKey || "list:all");
@@ -32,12 +33,45 @@ export default function CampaignModal({
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState(null); // { kind:'ok'|'err', text }
+  const [picker, setPicker] = useState(false); // "Add from listings" panel open
+  const [pickerQ, setPickerQ] = useState("");
+  const [pickNote, setPickNote] = useState(null); // small inline note for the picker area
 
   const recipientCount = useMemo(
     () => recipientsForSegment(leads, suppressed, segmentKey, customSegments).length,
     [leads, suppressed, segmentKey, recipientsForSegment, customSegments]
   );
   const segName = segments.find((s) => s.key === segmentKey)?.name || segmentKey;
+
+  // The segment object used for auto-matching: for a custom segment pass its full
+  // object (with conditions) so the matcher can read its band/area; else just the key.
+  const segmentObj = useMemo(
+    () => (segmentKey.startsWith("custom:") ? customSegments.find((s) => s.key === segmentKey) : null) || { key: segmentKey },
+    [segmentKey, customSegments]
+  );
+  const listingsOn = typeof autoMatchListings === "function" && typeof listingToCampaignProperty === "function";
+  const pickerList = useMemo(() => {
+    const q = pickerQ.trim().toLowerCase();
+    if (!q) return listings;
+    return listings.filter((l) => `${l.title} ${l.code || ""} ${l.zona || ""}`.toLowerCase().includes(q));
+  }, [listings, pickerQ]);
+
+  // Drop the leading blank property cards once real content arrives from listings.
+  const withoutBlanks = (ps) => ps.filter((p) => p.title || p.photo || p.price || p.link || p.location);
+  const addListing = (l) => {
+    setPickNote(null);
+    setProperties((ps) => {
+      const base = withoutBlanks(ps);
+      if (base.length >= 5) { setPickNote("Up to 5 properties per campaign."); return ps; }
+      return [...base, listingToCampaignProperty(l)];
+    });
+  };
+  const autoMatch = () => {
+    const matched = autoMatchListings(listings, segmentObj, { limit: 5 });
+    if (!matched.length) { setPickNote(`No public on-market listings match “${segName}”. Add some manually below.`); setPicker(true); return; }
+    setProperties(matched.map(listingToCampaignProperty));
+    setPickNote(`Added ${matched.length} listing${matched.length === 1 ? "" : "s"} matching “${segName}”. Remove or reorder below.`);
+  };
 
   const cleanProps = properties.filter((p) => p.title || p.photo || p.price || p.link);
   const previewHtml = useMemo(
@@ -48,6 +82,13 @@ export default function CampaignModal({
   const setProp = (i, key, val) => setProperties((ps) => ps.map((p, j) => (j === i ? { ...p, [key]: val } : p)));
   const addProp = () => setProperties((ps) => (ps.length >= 5 ? ps : [...ps, emptyProp()]));
   const removeProp = (i) => setProperties((ps) => ps.filter((_, j) => j !== i));
+  const moveProp = (i, dir) => setProperties((ps) => {
+    const j = i + dir;
+    if (j < 0 || j >= ps.length) return ps;
+    const next = ps.slice();
+    [next[i], next[j]] = [next[j], next[i]];
+    return next;
+  });
 
   const canSend = subject.trim().length > 0;
 
@@ -107,16 +148,55 @@ export default function CampaignModal({
             </div>
 
             <div>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6, gap: 8, flexWrap: "wrap" }}>
                 <label style={{ ...labelStyle, margin: 0 }}>Properties ({cleanProps.length})</label>
-                <button onClick={addProp} disabled={properties.length >= 5} style={{ border: "none", background: "transparent", color: properties.length >= 5 ? faint : "var(--accent, #8A6D2F)", cursor: properties.length >= 5 ? "default" : "pointer", fontSize: 12, fontWeight: 600, padding: 0 }}>+ Add property</button>
+                <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
+                  {listingsOn && <button onClick={autoMatch} style={{ border: "none", background: "transparent", color: "var(--accent, #8A6D2F)", cursor: "pointer", fontSize: 12, fontWeight: 600, padding: 0 }}>Auto-match for segment</button>}
+                  {listingsOn && <button onClick={() => { setPicker((v) => !v); setPickNote(null); }} style={{ border: "none", background: "transparent", color: "var(--accent, #8A6D2F)", cursor: "pointer", fontSize: 12, fontWeight: 600, padding: 0 }}>{picker ? "Close listings" : "Add from listings"}</button>}
+                  <button onClick={addProp} disabled={properties.length >= 5} style={{ border: "none", background: "transparent", color: properties.length >= 5 ? faint : "var(--text-muted, #6B6B6B)", cursor: properties.length >= 5 ? "default" : "pointer", fontSize: 12, fontWeight: 600, padding: 0 }}>+ Manual</button>
+                </div>
               </div>
+
+              {pickNote && <div style={{ fontSize: 12, color: muted, margin: "0 0 8px" }}>{pickNote}</div>}
+
+              {/* Add-from-listings picker (DB-sourced) */}
+              {picker && listingsOn && (
+                <div style={{ border: "1px solid var(--border, #E0DCD2)", borderRadius: 12, marginBottom: 12, overflow: "hidden", background: "var(--surface-2, #fff)" }}>
+                  <div style={{ padding: 10, borderBottom: "1px solid var(--border-soft, #ECE8E0)" }}>
+                    <input value={pickerQ} onChange={(e) => setPickerQ(e.target.value)} placeholder="Search listings — name, code, area…" style={{ ...inputStyle, width: "100%" }} />
+                  </div>
+                  <div style={{ maxHeight: 260, overflowY: "auto" }}>
+                    {pickerList.length === 0 ? (
+                      <div style={{ padding: 16, fontSize: 12.5, color: muted, textAlign: "center" }}>{listings.length === 0 ? "No listings available." : "No listings match your search."}</div>
+                    ) : pickerList.map((l) => (
+                      <button key={l.id} onClick={() => addListing(l)} style={{ width: "100%", display: "flex", gap: 10, alignItems: "center", textAlign: "left", padding: "9px 11px", border: "none", borderTop: "1px solid var(--border-soft, #F0ECE4)", background: "transparent", cursor: "pointer" }}>
+                        <div style={{ width: 46, height: 36, borderRadius: 7, flexShrink: 0, overflow: "hidden", background: "linear-gradient(135deg, var(--surface-inset, #EFEBE3), var(--surface-3, #E4DECF))", display: "flex", alignItems: "center", justifyContent: "center" }}>
+                          {l.photo ? <img src={l.photo} alt="" loading="lazy" style={{ width: "100%", height: "100%", objectFit: "cover" }} /> : <span style={{ fontSize: 9, fontWeight: 700, color: "var(--accent, #8A6D2F)" }}>{l.code || "BSV"}</span>}
+                        </div>
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                          <div style={{ fontSize: 12.5, fontWeight: 600, color: "var(--text, #111)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{l.title}
+                            {!l.isPublic && <span style={{ fontSize: 10, fontWeight: 600, color: muted, marginLeft: 6 }}>· off-market</span>}
+                            {l.isPublic && l.status === "under_offer" && <span style={{ fontSize: 10, fontWeight: 600, color: "#92400E", marginLeft: 6 }}>· under offer</span>}
+                          </div>
+                          <div style={{ fontSize: 11, color: muted, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{l.priceOnRequest ? "Price on request" : (l.price != null ? ("€" + l.price.toLocaleString("en-GB")) : "—")} · {l.zona || "—"}</div>
+                        </div>
+                        <span style={{ fontSize: 16, color: "var(--accent, #8A6D2F)", flexShrink: 0 }}>+</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
                 {properties.map((p, i) => (
                   <div key={i} style={{ border: "1px solid var(--border-soft, #ECE8E0)", borderRadius: 12, padding: 12, display: "flex", flexDirection: "column", gap: 8, background: "var(--surface-inset, #FAF8F4)" }}>
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                       <span style={{ fontSize: 11, fontWeight: 600, color: faint }}>Property {i + 1}</span>
-                      {properties.length > 1 && <button onClick={() => removeProp(i)} style={{ border: "none", background: "transparent", color: faint, cursor: "pointer", fontSize: 11, padding: 0 }}>Remove</button>}
+                      <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+                        <button onClick={() => moveProp(i, -1)} disabled={i === 0} aria-label="Move up" style={{ border: "none", background: "transparent", color: i === 0 ? "var(--border, #E0DCD2)" : faint, cursor: i === 0 ? "default" : "pointer", fontSize: 13, padding: 0, lineHeight: 1 }}>↑</button>
+                        <button onClick={() => moveProp(i, 1)} disabled={i === properties.length - 1} aria-label="Move down" style={{ border: "none", background: "transparent", color: i === properties.length - 1 ? "var(--border, #E0DCD2)" : faint, cursor: i === properties.length - 1 ? "default" : "pointer", fontSize: 13, padding: 0, lineHeight: 1 }}>↓</button>
+                        {properties.length > 1 && <button onClick={() => removeProp(i)} style={{ border: "none", background: "transparent", color: faint, cursor: "pointer", fontSize: 11, padding: 0 }}>Remove</button>}
+                      </div>
                     </div>
                     <input value={p.title} onChange={(e) => setProp(i, "title", e.target.value)} placeholder="Title — e.g. Contemporary 5-bed villa" style={inputStyle} />
                     <div style={{ display: "flex", gap: 8 }}>
