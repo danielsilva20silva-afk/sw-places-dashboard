@@ -58,6 +58,22 @@ export function listingPhoto(row) {
   return null;
 }
 
+// Cover-image URL derived from a listing's code, for when `fotos` is empty. The live
+// site serves images at /images/properties/<code>/<code>-01-<size>.webp — lowercase,
+// photo index "01" is the cover, and size ∈ {800,1600,2400}. Verified against the
+// real site: 1600 is present for every published listing (2400 is missing for some,
+// 1200 doesn't exist), so it's the default. Consumers add an onerror → placeholder
+// fallback since not every code resolves (unpublished listings have no images).
+// NOTE: in the current DB `codigo` is "BSV-001"… while the site keys images by a
+// separate media code ("bsv-om-NN"); the derivation is correct and lights up once a
+// row's code matches the site's media code (see report).
+const COVER_SIZE = 1600;
+export function coverPhotoFromCode(code, size = COVER_SIZE) {
+  const c = String(code || "").trim().toLowerCase();
+  if (!c) return null;
+  return `${SITE_BASE}/images/properties/${c}/${c}-01-${size}.webp`;
+}
+
 export function listingTitle(row) {
   return String(row?.nome_comercial || row?.titulo_en || row?.titulo_pt || row?.propriedade || row?.codigo || "Untitled").trim();
 }
@@ -74,6 +90,10 @@ export function normalizeListing(row) {
   const rawPrice = row?.preco_anunciado;
   const price = rawPrice != null && rawPrice !== "" && isFinite(Number(rawPrice)) ? Number(rawPrice) : null;
   const status = marketStatus(row);
+  const directPhoto = listingPhoto(row);
+  // Cover: a real `fotos` URL first, else the code-derived live-site cover. Consumers
+  // render it with an onerror fallback to the placeholder, so a 404 never breaks.
+  const coverPhoto = directPhoto || coverPhotoFromCode(row?.codigo);
   return {
     id: String(row?.id ?? ""),
     code: row?.codigo || null,                 // e.g. BSV-001
@@ -92,7 +112,8 @@ export function normalizeListing(row) {
     status,                                     // on_market | under_offer | off_market
     isPublic: status !== "off_market",          // appears on the public site
     budgetBand: price != null ? budgetBandForAmount(price) : "unknown",
-    photo: listingPhoto(row),                   // absolute URL or null
+    photo: directPhoto,                         // direct `fotos` URL, or null
+    coverPhoto,                                 // photo || code-derived cover (onerror → placeholder)
     slug: listingSlug(row),
     url: listingUrl(row),
   };
@@ -154,7 +175,7 @@ export function listingToCampaignProperty(l) {
     title: l?.title || "",
     price: l?.priceOnRequest ? "Price on request" : (l?.price != null ? formatEuro(l.price) : ""),
     location: l?.zona || "",
-    photo: l?.photo || "",
+    photo: l?.coverPhoto || l?.photo || "",
     link: l?.url || "",
   };
 }

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   normalizeListing, normalizeListings, marketStatus, listingSlug, listingUrl,
   listingPhoto, listingArea, segmentTargets, autoMatchListings, listingToCampaignProperty,
+  coverPhotoFromCode,
 } from "./listings.js";
 
 // Fixtures mirroring real public.listings rows (Portuguese columns, from introspection).
@@ -119,4 +120,30 @@ test("listingToCampaignProperty maps to the email template property shape", () =
   assert.equal(p.location, "Quarteira");
   assert.equal(p.link, "https://sales.blue-sky-villas.com/property/apartment-leo");
   assert.equal(listingToCampaignProperty(normalizeListing(sutaya)).price, "Price on request");
+});
+
+// ── cover photos (derived from the listing code when fotos is empty) ─────────────
+
+test("coverPhotoFromCode builds the verified live-site cover path (lowercase, -01-1600)", () => {
+  assert.equal(coverPhotoFromCode("BSV-OM-03"), "https://sales.blue-sky-villas.com/images/properties/bsv-om-03/bsv-om-03-01-1600.webp");
+  assert.equal(coverPhotoFromCode("  bsv-om-05 "), "https://sales.blue-sky-villas.com/images/properties/bsv-om-05/bsv-om-05-01-1600.webp");
+  assert.equal(coverPhotoFromCode("BSV-OM-03", 2400), "https://sales.blue-sky-villas.com/images/properties/bsv-om-03/bsv-om-03-01-2400.webp");
+  assert.equal(coverPhotoFromCode(""), null);
+  assert.equal(coverPhotoFromCode(null), null);
+});
+
+test("normalizeListing: coverPhoto falls back to the code-derived cover when fotos empty", () => {
+  // fotos empty → derive from codigo
+  assert.equal(normalizeListing(villaOrion).coverPhoto, "https://sales.blue-sky-villas.com/images/properties/bsv-003/bsv-003-01-1600.webp");
+  // a real fotos URL wins over the derived cover (first choice preserved)
+  const withPhoto = normalizeListing({ ...villaOrion, fotos: ["https://cdn.x/hero.jpg"] });
+  assert.equal(withPhoto.photo, "https://cdn.x/hero.jpg");
+  assert.equal(withPhoto.coverPhoto, "https://cdn.x/hero.jpg");
+  // no code and no fotos → null (card shows placeholder)
+  assert.equal(normalizeListing({ id: 9, codigo: null, fotos: [] }).coverPhoto, null);
+});
+
+test("listingToCampaignProperty carries the cover photo for the email card", () => {
+  assert.equal(listingToCampaignProperty(normalizeListing(apartmentLeo)).photo,
+    "https://sales.blue-sky-villas.com/images/properties/bsv-002/bsv-002-01-1600.webp");
 });

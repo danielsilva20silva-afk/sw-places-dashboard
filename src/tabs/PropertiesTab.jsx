@@ -51,14 +51,19 @@ function PropertyCard({ l }) {
   const specs = [l.type, l.bedrooms != null ? `${l.bedrooms} bed` : null, l.bathrooms != null ? `${l.bathrooms} bath` : null].filter(Boolean).join(" · ");
   return (
     <div style={{ ...card, overflow: "hidden", display: "flex", flexDirection: "column" }}>
-      <div style={{ position: "relative", aspectRatio: "4 / 3", background: "linear-gradient(135deg, var(--surface-inset, #EFEBE3), var(--surface-3, #E4DECF))", display: "flex", alignItems: "center", justifyContent: "center" }}>
-        {l.photo ? (
-          <img src={l.photo} alt={l.title} loading="lazy" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
-        ) : (
-          <div style={{ textAlign: "center", color: faint }}>
+      <div style={{ position: "relative", aspectRatio: "4 / 3", overflow: "hidden", background: "linear-gradient(135deg, var(--surface-inset, #EFEBE3), var(--surface-3, #E4DECF))" }}>
+        {/* Placeholder base — always present, so a missing/404 cover photo never
+            changes the card height (the image sits on top and hides itself on error). */}
+        <div style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", textAlign: "center", color: faint }}>
+          <div>
             <div style={{ fontSize: 13, fontWeight: 700, letterSpacing: "0.5px", color: "var(--accent, #8A6D2F)" }}>{l.code || "BSV"}</div>
             <div style={{ fontSize: 10.5, marginTop: 2 }}>no photo yet</div>
           </div>
+        </div>
+        {l.coverPhoto && (
+          <img src={l.coverPhoto} alt={l.title} loading="lazy"
+            onError={(e) => { e.currentTarget.style.display = "none"; }}
+            style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover" }} />
         )}
         <StatusBadge l={l} />
       </div>

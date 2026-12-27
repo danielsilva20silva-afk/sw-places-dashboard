@@ -28,8 +28,11 @@ function propertyCard(p) {
   const cta = link
     ? `<tr><td style="padding:14px 18px 18px"><a href="${esc(link)}" style="display:inline-block;background:#111111;color:#ffffff;text-decoration:none;border-radius:8px;padding:11px 22px;font-size:13px;font-weight:600;letter-spacing:.3px">View property</a></td></tr>`
     : "";
+  // Fixed-height cover band: the <td> reserves the height and shows a neutral
+  // placeholder background, so a cover photo that 404s (onerror hides the <img>)
+  // or is stripped leaves the card height unchanged — no layout jump.
   const imgRow = img
-    ? `<tr><td><img src="${esc(img)}" width="560" alt="${title}" style="display:block;width:100%;max-width:560px;height:auto;border-radius:12px 12px 0 0"/></td></tr>`
+    ? `<tr><td style="background:#EFEBE3;height:240px;border-radius:12px 12px 0 0;overflow:hidden"><img src="${esc(img)}" width="560" height="240" alt="${title}" onerror="this.style.display='none'" style="display:block;width:100%;max-width:560px;height:240px;object-fit:cover;border-radius:12px 12px 0 0"/></td></tr>`
     : "";
   const priceRow = price
     ? `<div style="font-size:15px;font-weight:700;color:#8A6D2F;margin-top:4px">${price}</div>`
