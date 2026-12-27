@@ -4,7 +4,7 @@ import { getSheetsContext } from "./_adapters/googleAuth.js";
 import dataAdapter from "./_adapters/index.js";
 import { assembleAdsInsights, metaDatePreset } from "./_adapters/adsInsights.js";
 import { recipientsForSegment, findSegment, makeCustomSegment } from "./_adapters/emailSegments.js";
-import { normalizeListings, parseOgImage } from "./_adapters/listings.js";
+import { normalizeListings, parseOgImage, extractPublishedSlugs, matchPublishedSlug, SITE_BASE } from "./_adapters/listings.js";
 import { neon } from "@neondatabase/serverless";
 import { renderCampaignEmail } from "./_adapters/emailTemplate.js";
 import { verifyUnsub, unsubUrl } from "./_emailTokens.js";
@@ -1515,36 +1515,57 @@ function getListingsSql() {
   return neonSql;
 }
 
-// Resolve cover photos for PUBLIC listings that have no `fotos` URL, by fetching each
-// listing's live property page and reading its og:image meta tag (the one cover source
-// that works for both of the site's media systems). Off-market listings have no public
-// page, so they're skipped (coverPhoto stays null → placeholder). Runs at most once per
-// 15-min cache rebuild. Small concurrency pool + short per-request timeout; any
-// failure/404 leaves coverPhoto null — never throws, never blocks the response for long.
 const COVER_FETCH_CONCURRENCY = 6;
 const COVER_FETCH_TIMEOUT_MS = 4000;
 
-async function fetchOgImage(url) {
+async function fetchText(url) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), COVER_FETCH_TIMEOUT_MS);
   try {
     const r = await fetch(url, { signal: ctrl.signal, redirect: "follow" });
-    if (!r.ok) return null; // 404 page serves a generic og.jpg — not this listing's cover
-    return parseOgImage(await r.text());
+    if (!r.ok) return null;
+    return await r.text();
   } catch {
-    return null; // timeout / network / abort → placeholder
+    return null; // timeout / network / abort
   } finally {
     clearTimeout(timer);
   }
 }
 
+// Match each listing against the site's OWN published index — the source of truth for
+// what has a live page (CRM `estado` over-reports: many "signed" listings aren't live).
+// On match: onSite + siteUrl. No match: onSite stays false and siteUrl null, so the card
+// shows no (dead) link and the email auto-match skips it. If the index can't be fetched,
+// everyone stays offSite — safe: better no link than a broken one.
+async function applySiteIndex(listings) {
+  const html = await fetchText(`${SITE_BASE}/properties`);
+  if (!html) return listings;
+  const published = extractPublishedSlugs(html);
+  for (const l of listings) {
+    const slug = matchPublishedSlug(l.slug, published);
+    if (slug) {
+      l.onSite = true;
+      l.siteUrl = `${SITE_BASE}/property/${slug}`;
+      if (slug !== l.slug) l.slug = slug;
+    }
+  }
+  return listings;
+}
+
+// Resolve cover photos for ON-SITE listings that have no `fotos` URL, by fetching each
+// listing's live page and reading its og:image meta tag (the one cover source that works
+// for both of the site's media systems). Only listings with a siteUrl are fetched (no
+// point hitting a 404). Runs at most once per 15-min cache rebuild. Small concurrency
+// pool + short timeout; any failure/404 leaves coverPhoto null — never throws, never
+// blocks the response for long.
 async function resolveCovers(listings) {
-  const targets = listings.filter((l) => l && l.isPublic && !l.coverPhoto && l.url);
+  const targets = listings.filter((l) => l && l.siteUrl && !l.coverPhoto);
   let i = 0;
   async function worker() {
     while (i < targets.length) {
       const l = targets[i++];
-      l.coverPhoto = await fetchOgImage(l.url);
+      const html = await fetchText(l.siteUrl);
+      l.coverPhoto = html ? parseOgImage(html) : null;
     }
   }
   const pool = Array.from({ length: Math.min(COVER_FETCH_CONCURRENCY, targets.length) }, worker);
@@ -1576,7 +1597,9 @@ async function handleProperties(req, res) {
       from public.listings
       order by preco_anunciado desc nulls last`;
     const properties = normalizeListings(rows);
-    // Enrich public listings with their og:image cover (once per cache rebuild).
+    // Match to the live site index (onSite/siteUrl), then enrich on-site listings with
+    // their og:image cover. Both run once per cache rebuild.
+    await applySiteIndex(properties);
     await resolveCovers(properties);
     const payload = { properties, count: properties.length, fetchedAt: new Date().toISOString() };
     propertiesCache = { at: Date.now(), payload };

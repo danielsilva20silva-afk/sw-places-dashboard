@@ -74,7 +74,11 @@ function PropertyCard({ l }) {
         <div style={{ fontSize: 14, fontWeight: 700, color: "var(--accent, #8A6D2F)" }}>{priceLabel(l)}</div>
         <div style={{ fontSize: 12, color: muted, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{l.zona || "Area unknown"}</div>
         {specs && <div style={{ fontSize: 11.5, color: faint }}>{specs}</div>}
-        <a href={l.url} target="_blank" rel="noopener noreferrer" style={{ marginTop: "auto", paddingTop: 8, fontSize: 12, fontWeight: 600, color: "var(--accent, #8A6D2F)", textDecoration: "none" }}>View on site →</a>
+        {l.siteUrl ? (
+          <a href={l.siteUrl} target="_blank" rel="noopener noreferrer" style={{ marginTop: "auto", paddingTop: 8, fontSize: 12, fontWeight: 600, color: "var(--accent, #8A6D2F)", textDecoration: "none" }}>View on site →</a>
+        ) : (
+          <span style={{ marginTop: "auto", paddingTop: 8, fontSize: 11.5, color: faint, fontStyle: "italic" }}>Not on site yet</span>
+        )}
       </div>
     </div>
   );

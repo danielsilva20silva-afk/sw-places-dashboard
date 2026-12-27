@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   normalizeListing, normalizeListings, marketStatus, listingSlug, listingUrl,
   listingPhoto, listingArea, segmentTargets, autoMatchListings, listingToCampaignProperty,
-  parseOgImage,
+  parseOgImage, extractPublishedSlugs, matchPublishedSlug, kebab,
 } from "./listings.js";
 
 // Fixtures mirroring real public.listings rows (Portuguese columns, from introspection).
@@ -83,7 +83,10 @@ test("segmentTargets reads band/area from built-in keys and custom conditions", 
   ] }), { band: null, area: "qdl" });
 });
 
-const pool = normalizeListings([villaOrion, apartmentLeo, casaCorvus, villaTaurus, villaAries, villaJasmine, sutaya]);
+// The store sets siteUrl on listings that matched the published index; simulate that
+// here (all these fixtures are "on the site") so auto-match has candidates.
+const onSite = (l) => ({ ...l, onSite: true, siteUrl: `https://sales.blue-sky-villas.com/property/${l.slug}` });
+const pool = normalizeListings([villaOrion, apartmentLeo, casaCorvus, villaTaurus, villaAries, villaJasmine, sutaya]).map(onSite);
 
 test("autoMatch HARD RULE: never returns a listing out of the segment's budget band", () => {
   const got = autoMatchListings(pool, { key: "budget:b1_25" });
@@ -105,6 +108,14 @@ test("autoMatch excludes under-offer, off-market, and respects area", () => {
   assert.deepEqual(qdl, ["BSV-003"]); // Villa Orion is the only on-market QDL
 });
 
+test("autoMatch never picks a listing with no siteUrl (would be a dead link)", () => {
+  // Same pool but Villa Taurus is off-site (no live page) → excluded even though in band.
+  const mixed = pool.map((l) => l.code === "BSV-016" ? { ...l, onSite: false, siteUrl: null } : l);
+  const codes = autoMatchListings(mixed, { key: "budget:b1_25" }).map((l) => l.code);
+  assert.ok(codes.includes("BSV-002"));  // Apartment Leo still matches (on-site, in band)
+  assert.ok(!codes.includes("BSV-016")); // Villa Taurus excluded — off-site
+});
+
 test("autoMatch limit + ordering (price desc), list segment returns any public on-market", () => {
   const all = autoMatchListings(pool, { key: "list:all" }, { limit: 3 });
   assert.equal(all.length, 3);
@@ -113,13 +124,45 @@ test("autoMatch limit + ordering (price desc), list segment returns any public o
   assert.equal(all[0].code, "BSV-003"); // Villa Orion, the most expensive on-market
 });
 
-test("listingToCampaignProperty maps to the email template property shape", () => {
-  const p = listingToCampaignProperty(normalizeListing(apartmentLeo));
+test("listingToCampaignProperty maps to the email card shape; link only when on-site", () => {
+  const base = normalizeListing(apartmentLeo);
+  // off-site (no siteUrl) → no link, so the email card renders without the dead CTA
+  assert.equal(listingToCampaignProperty(base).link, "");
+  // on-site → the siteUrl carries through as the link
+  const p = listingToCampaignProperty({ ...base, siteUrl: "https://sales.blue-sky-villas.com/property/apartment-leo" });
   assert.equal(p.title, "Apartment Leo");
   assert.equal(p.price, "€1,100,000");
   assert.equal(p.location, "Quarteira");
   assert.equal(p.link, "https://sales.blue-sky-villas.com/property/apartment-leo");
   assert.equal(listingToCampaignProperty(normalizeListing(sutaya)).price, "Price on request");
+});
+
+// ── published-slug matching (site index is the source of truth for what's live) ──
+
+test("extractPublishedSlugs pulls /property/<slug> links from index HTML, deduped", () => {
+  const html = `<a href="/property/villa-orion">x</a> <a href='https://sales.blue-sky-villas.com/property/villa-orion'>dup</a>
+    <a href="/property/casa-no-monte/">y</a> <a href="/properties">index, not a slug</a> <a href="/about">z</a>`;
+  const slugs = extractPublishedSlugs(html);
+  assert.ok(slugs instanceof Set);
+  assert.deepEqual([...slugs].sort(), ["casa-no-monte", "villa-orion"]);
+  assert.equal(extractPublishedSlugs("").size, 0);
+  assert.equal(extractPublishedSlugs(null).size, 0);
+});
+
+test("matchPublishedSlug matches by normalized name (accents/case/spaces), else null", () => {
+  const published = extractPublishedSlugs(`<a href="/property/villa-orion">o</a><a href="/property/casa-no-monte">c</a>`);
+  assert.equal(matchPublishedSlug("Villa Orion", published), "villa-orion");
+  assert.equal(matchPublishedSlug("  Vílla   Órion  ", published), "villa-orion"); // accents + extra spaces
+  assert.equal(matchPublishedSlug("villa-orion", published), "villa-orion");         // already a slug
+  assert.equal(matchPublishedSlug("Villa Carina", published), null);                 // not published
+  assert.equal(matchPublishedSlug("", published), null);
+  assert.equal(matchPublishedSlug("Villa Orion", ["villa-orion"]), "villa-orion");   // array also accepted
+});
+
+test("kebab normalizes case, accents, punctuation and spacing", () => {
+  assert.equal(kebab("  Vila Façade & Co. "), "vila-facade-co");
+  assert.equal(kebab("Quinta do Lago"), "quinta-do-lago");
+  assert.equal(kebab(null), "");
 });
 
 // ── cover photos (og:image parsed from the live property page; fetch lives in store) ──

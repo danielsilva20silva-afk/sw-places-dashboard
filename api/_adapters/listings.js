@@ -26,17 +26,45 @@ export function marketStatus(row) {
   return "off_market";
 }
 
+// Normalize any name/slug to a kebab token: lowercase, accents stripped, non-alphanumeric
+// runs → single hyphen, trimmed. Tolerates case, accents and extra spaces — the one place
+// slug/name normalization lives, used by listingSlug and the site-index matcher.
+export function kebab(str) {
+  return String(str || "").trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, "-").replace(/(^-+|-+$)/g, "");
+}
+
 // kebab-case slug for /property/<slug>, from the DB slug when present else the
 // commercial name (what the live site uses), accents stripped.
 export function listingSlug(row) {
-  const raw = String(row?.slug || row?.nome_comercial || row?.titulo_en || row?.titulo_pt || row?.codigo || "").trim();
-  return raw.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
-    .replace(/[^a-z0-9]+/g, "-").replace(/(^-+|-+$)/g, "");
+  return kebab(row?.slug || row?.nome_comercial || row?.titulo_en || row?.titulo_pt || row?.codigo);
 }
 
 export function listingUrl(row) {
   const slug = listingSlug(row);
   return slug ? `${SITE_BASE}/property/${slug}` : `${SITE_BASE}/properties`;
+}
+
+// The set of slugs actually PUBLISHED on the site, pulled from the /properties index's
+// /property/<slug> links (kebab-normalized, deduped). This — not the CRM `estado` — is
+// the source of truth for what has a live page. Pure; the store fetches the HTML.
+export function extractPublishedSlugs(indexHtml) {
+  const html = typeof indexHtml === "string" ? indexHtml : "";
+  const out = new Set();
+  for (const m of html.matchAll(/\/property\/([A-Za-z0-9][A-Za-z0-9-]*)/g)) {
+    const s = kebab(m[1]);
+    if (s) out.add(s);
+  }
+  return out;
+}
+
+// Match a listing's name/slug to a published slug (kebab both sides; tolerates accents/
+// case/spaces). Returns the published slug when it's live on the site, else null.
+export function matchPublishedSlug(nameOrSlug, publishedSlugs) {
+  const k = kebab(nameOrSlug);
+  if (!k) return null;
+  const set = publishedSlugs instanceof Set ? publishedSlugs : new Set(publishedSlugs || []);
+  return set.has(k) ? k : null;
 }
 
 function absUrl(u) {
@@ -123,9 +151,10 @@ export function normalizeListing(row) {
     isPublic: status !== "off_market",          // appears on the public site
     budgetBand: price != null ? budgetBandForAmount(price) : "unknown",
     photo: directPhoto,                         // direct `fotos` URL, or null
-    coverPhoto,                                 // `fotos` URL, else null → enriched via og:image (public only)
-    slug: listingSlug(row),
-    url: listingUrl(row),
+    coverPhoto,                                 // `fotos` URL, else null → enriched via og:image (on-site only)
+    slug: listingSlug(row),                     // derived kebab slug, matched against the site index
+    onSite: false,                              // set true by the store when the slug is in the published index
+    siteUrl: null,                              // SITE_BASE/property/<slug> only when on the site (else no link)
   };
 }
 
@@ -167,6 +196,7 @@ export function autoMatchListings(listings, segment, { limit = 5 } = {}) {
   const { band, area } = segmentTargets(segment);
   const pool = (listings || []).filter((l) =>
     l && l.status === "on_market" &&
+    l.siteUrl &&                        // never auto-pick a listing with no live page (dead link)
     (band == null || l.budgetBand === band) &&
     (area == null || l.area === area)
   );
@@ -186,7 +216,7 @@ export function listingToCampaignProperty(l) {
     price: l?.priceOnRequest ? "Price on request" : (l?.price != null ? formatEuro(l.price) : ""),
     location: l?.zona || "",
     photo: l?.coverPhoto || l?.photo || "",
-    link: l?.url || "",
+    link: l?.siteUrl || "",                     // only on-site listings carry a link (no dead links in email)
   };
 }
 
