@@ -4,7 +4,7 @@ import { getSheetsContext } from "./_adapters/googleAuth.js";
 import dataAdapter from "./_adapters/index.js";
 import { assembleAdsInsights, metaDatePreset } from "./_adapters/adsInsights.js";
 import { recipientsForSegment, findSegment, makeCustomSegment } from "./_adapters/emailSegments.js";
-import { normalizeListings } from "./_adapters/listings.js";
+import { normalizeListings, parseOgImage } from "./_adapters/listings.js";
 import { neon } from "@neondatabase/serverless";
 import { renderCampaignEmail } from "./_adapters/emailTemplate.js";
 import { verifyUnsub, unsubUrl } from "./_emailTokens.js";
@@ -1515,6 +1515,43 @@ function getListingsSql() {
   return neonSql;
 }
 
+// Resolve cover photos for PUBLIC listings that have no `fotos` URL, by fetching each
+// listing's live property page and reading its og:image meta tag (the one cover source
+// that works for both of the site's media systems). Off-market listings have no public
+// page, so they're skipped (coverPhoto stays null → placeholder). Runs at most once per
+// 15-min cache rebuild. Small concurrency pool + short per-request timeout; any
+// failure/404 leaves coverPhoto null — never throws, never blocks the response for long.
+const COVER_FETCH_CONCURRENCY = 6;
+const COVER_FETCH_TIMEOUT_MS = 4000;
+
+async function fetchOgImage(url) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), COVER_FETCH_TIMEOUT_MS);
+  try {
+    const r = await fetch(url, { signal: ctrl.signal, redirect: "follow" });
+    if (!r.ok) return null; // 404 page serves a generic og.jpg — not this listing's cover
+    return parseOgImage(await r.text());
+  } catch {
+    return null; // timeout / network / abort → placeholder
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function resolveCovers(listings) {
+  const targets = listings.filter((l) => l && l.isPublic && !l.coverPhoto && l.url);
+  let i = 0;
+  async function worker() {
+    while (i < targets.length) {
+      const l = targets[i++];
+      l.coverPhoto = await fetchOgImage(l.url);
+    }
+  }
+  const pool = Array.from({ length: Math.min(COVER_FETCH_CONCURRENCY, targets.length) }, worker);
+  await Promise.all(pool);
+  return listings;
+}
+
 async function handleProperties(req, res) {
   if (req.method !== "GET") {
     res.setHeader("Allow", "GET");
@@ -1539,6 +1576,8 @@ async function handleProperties(req, res) {
       from public.listings
       order by preco_anunciado desc nulls last`;
     const properties = normalizeListings(rows);
+    // Enrich public listings with their og:image cover (once per cache rebuild).
+    await resolveCovers(properties);
     const payload = { properties, count: properties.length, fetchedAt: new Date().toISOString() };
     propertiesCache = { at: Date.now(), payload };
     return res.status(200).json({ ...payload, cached: false });

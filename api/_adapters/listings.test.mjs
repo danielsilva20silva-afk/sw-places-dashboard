@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   normalizeListing, normalizeListings, marketStatus, listingSlug, listingUrl,
   listingPhoto, listingArea, segmentTargets, autoMatchListings, listingToCampaignProperty,
-  coverPhotoFromCode,
+  parseOgImage,
 } from "./listings.js";
 
 // Fixtures mirroring real public.listings rows (Portuguese columns, from introspection).
@@ -122,28 +122,39 @@ test("listingToCampaignProperty maps to the email template property shape", () =
   assert.equal(listingToCampaignProperty(normalizeListing(sutaya)).price, "Price on request");
 });
 
-// ── cover photos (derived from the listing code when fotos is empty) ─────────────
+// ── cover photos (og:image parsed from the live property page; fetch lives in store) ──
 
-test("coverPhotoFromCode builds the verified live-site cover path (lowercase, -01-1600)", () => {
-  assert.equal(coverPhotoFromCode("BSV-OM-03"), "https://sales.blue-sky-villas.com/images/properties/bsv-om-03/bsv-om-03-01-1600.webp");
-  assert.equal(coverPhotoFromCode("  bsv-om-05 "), "https://sales.blue-sky-villas.com/images/properties/bsv-om-05/bsv-om-05-01-1600.webp");
-  assert.equal(coverPhotoFromCode("BSV-OM-03", 2400), "https://sales.blue-sky-villas.com/images/properties/bsv-om-03/bsv-om-03-01-2400.webp");
-  assert.equal(coverPhotoFromCode(""), null);
-  assert.equal(coverPhotoFromCode(null), null);
+test("parseOgImage reads og:image across attribute orders and quote styles", () => {
+  // property before content
+  assert.equal(parseOgImage(`<meta property="og:image" content="https://sales.blue-sky-villas.com/og/bsv-om-01-01.jpg">`),
+    "https://sales.blue-sky-villas.com/og/bsv-om-01-01.jpg");
+  // content before property
+  assert.equal(parseOgImage(`<meta content='https://sales.blue-sky-villas.com/og/51b87dc0f11ce6fbm2.jpg' property='og:image'/>`),
+    "https://sales.blue-sky-villas.com/og/51b87dc0f11ce6fbm2.jpg");
+  // extra attributes interleaved, plus a non-matching meta before it
+  const html = `<head><meta charset="utf-8"><meta name="description" content="x">
+    <meta data-rh="true" property="og:image" data-x="1" content="/og/bsv-om-03-01.jpg"></head>`;
+  assert.equal(parseOgImage(html), "https://sales.blue-sky-villas.com/og/bsv-om-03-01.jpg"); // relative → absolutized
 });
 
-test("normalizeListing: coverPhoto falls back to the code-derived cover when fotos empty", () => {
-  // fotos empty → derive from codigo
-  assert.equal(normalizeListing(villaOrion).coverPhoto, "https://sales.blue-sky-villas.com/images/properties/bsv-003/bsv-003-01-1600.webp");
-  // a real fotos URL wins over the derived cover (first choice preserved)
+test("parseOgImage: name= and twitter:image fallbacks, and misses", () => {
+  assert.equal(parseOgImage(`<meta name="og:image" content="https://x.test/a.jpg">`), "https://x.test/a.jpg");
+  assert.equal(parseOgImage(`<meta name="twitter:image" content="https://x.test/t.jpg">`), "https://x.test/t.jpg");
+  assert.equal(parseOgImage(`<meta property="og:title" content="no image here">`), null);
+  assert.equal(parseOgImage(``), null);
+  assert.equal(parseOgImage(null), null);
+});
+
+test("parseOgImage treats the site's generic /og.jpg fallback as no cover", () => {
+  assert.equal(parseOgImage(`<meta property="og:image" content="https://sales.blue-sky-villas.com/og.jpg">`), null);
+  assert.equal(parseOgImage(`<meta property="og:image" content="/og.jpg">`), null);
+});
+
+test("normalizeListing: coverPhoto is the fotos URL, else null (og:image enriches later)", () => {
+  // fotos empty → null here (the store fills it from og:image for public listings)
+  assert.equal(normalizeListing(villaOrion).coverPhoto, null);
+  // a real fotos URL is used directly
   const withPhoto = normalizeListing({ ...villaOrion, fotos: ["https://cdn.x/hero.jpg"] });
   assert.equal(withPhoto.photo, "https://cdn.x/hero.jpg");
   assert.equal(withPhoto.coverPhoto, "https://cdn.x/hero.jpg");
-  // no code and no fotos → null (card shows placeholder)
-  assert.equal(normalizeListing({ id: 9, codigo: null, fotos: [] }).coverPhoto, null);
-});
-
-test("listingToCampaignProperty carries the cover photo for the email card", () => {
-  assert.equal(listingToCampaignProperty(normalizeListing(apartmentLeo)).photo,
-    "https://sales.blue-sky-villas.com/images/properties/bsv-002/bsv-002-01-1600.webp");
 });
