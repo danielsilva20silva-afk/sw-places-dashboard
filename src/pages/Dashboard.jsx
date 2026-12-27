@@ -12,6 +12,7 @@ import * as api from "../api";
 import Avatar from "../components/Avatar";
 import ThemeToggle from "../components/ThemeToggle";
 import Sidebar, { SIDEBAR_W, SIDEBAR_W_COLLAPSED } from "../components/Sidebar";
+import LoadingTransition from "../components/LoadingTransition";
 import { useThemeMode, isBrandonTheme } from "../useTheme";
 import LeadDrawer from "../components/LeadDrawer";
 import EventModal from "../components/EventModal";
@@ -781,13 +782,9 @@ export default function Dashboard({ onLogout }) {
 
   // Shared content body (loading + the active tab) — rendered inside the top-nav
   // wrapper (swplaces / brandon mobile) or the sidebar-offset wrapper (brandon wide).
-  const bodyEl = (
-    <>
-        {loading && (
-          <div style={{ padding: "80px 0", textAlign: "center", color: "var(--text-faint, #999)", fontSize: 14 }}>{t("loading_leads")}</div>
-        )}
-
-        {!loading && (
+  // The active tab's content. On brandon this is wrapped in the globe LoadingTransition
+  // (full-screen globe → dashboard rises in); swplaces keeps its plain text loader.
+  const tabsEl = (
           <>
             {shownTab ==="dashboard" && (
               <DashboardTab
@@ -825,7 +822,16 @@ export default function Dashboard({ onLogout }) {
 
             {shownTab ==="ana" && <AnaTab />}
           </>
-        )}
+  );
+
+  const bodyEl = themed ? (
+    <LoadingTransition loading={loading} variant="full">{tabsEl}</LoadingTransition>
+  ) : (
+    <>
+      {loading && (
+        <div style={{ padding: "80px 0", textAlign: "center", color: "var(--text-faint, #999)", fontSize: 14 }}>{t("loading_leads")}</div>
+      )}
+      {!loading && tabsEl}
     </>
   );
 

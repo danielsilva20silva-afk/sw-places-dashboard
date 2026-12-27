@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import {
   ResponsiveContainer, ComposedChart, LineChart, Line, Area, Bar, XAxis, YAxis,
   Tooltip, CartesianGrid, Legend, PieChart, Pie, Cell, ReferenceLine, LabelList,
@@ -7,6 +7,7 @@ import { GOLD } from "../constants";
 import { getAdsInsights } from "../api";
 import useIsMobile from "../useIsMobile";
 import Sparkline from "../components/Sparkline";
+import LoadingTransition from "../components/LoadingTransition";
 
 // Chart ink that works in both themes (recharts SVG props can't use CSS var()).
 // brandon-dark gets light inks; brandon-light and swplaces get dark inks.
@@ -728,6 +729,11 @@ export default function AdsTab() {
 
   useEffect(() => { load(range); }, [range, load]);
 
+  // First successful load uses the FULL globe loader; later re-fetches (range change,
+  // refresh) use the lighter MINI globe so the range tabs stay usable.
+  const everLoaded = useRef(false);
+  useEffect(() => { if (state.data) everLoaded.current = true; }, [state.data]);
+
   const ads = useMemo(() => state.data?.ads || [], [state.data]);
   const totals = state.data?.totals || null;
   const benchmarks = state.data?.benchmarks || null;
@@ -867,9 +873,7 @@ export default function AdsTab() {
         </div>
       )}
 
-      {/* Loading / error */}
-      {state.loading && <div style={{ ...card, padding: 40, textAlign: "center", color: muted, fontSize: 14 }}>Loading ads…</div>}
-
+      {/* Error */}
       {!state.loading && state.error && (
         <div style={{ ...card, padding: "22px 24px", borderColor: "var(--danger-border, #F3D9D9)", background: "var(--danger-bg, #FEF6F6)" }}>
           <p style={{ margin: 0, fontSize: 14, fontWeight: 700, color: "var(--danger, #B91C1C)" }}>Couldn't load ads</p>
@@ -878,7 +882,10 @@ export default function AdsTab() {
         </div>
       )}
 
-      {!state.loading && !state.error && totals && (
+      {/* Globe loader → content (brandon-only tab). FULL on first load, MINI on re-fetch. */}
+      {!state.error && (
+        <LoadingTransition loading={state.loading} variant={everLoaded.current ? "mini" : "full"} contained>
+          {!state.loading && totals && (
         <>
           {/* Top cards */}
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 12, marginBottom: 18 }}>
@@ -1070,6 +1077,8 @@ export default function AdsTab() {
             </div>
           )}
         </>
+          )}
+        </LoadingTransition>
       )}
 
       {/* Overlays */}
