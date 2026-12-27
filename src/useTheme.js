@@ -20,9 +20,11 @@ export function isBrandonTheme() {
   return currentTheme().indexOf("brandon-") === 0;
 }
 
-// The stored preference ("dark" | "light"), defaulting to dark.
+// The stored preference ("dark" | "light"), defaulting to light. Only an explicit
+// stored "dark" goes dark; an empty or invalid store resolves to light. This matches
+// the pre-paint init in main.jsx so there's no first-paint flash.
 export function storedThemeMode() {
-  try { return localStorage.getItem(STORAGE_KEY) === "light" ? "light" : "dark"; } catch { return "dark"; }
+  try { return localStorage.getItem(STORAGE_KEY) === "dark" ? "dark" : "light"; } catch { return "light"; }
 }
 
 export function setThemeMode(mode) {
