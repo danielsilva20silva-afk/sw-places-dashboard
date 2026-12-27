@@ -223,5 +223,7 @@ export function listingToCampaignProperty(l) {
 export function formatEuro(n) {
   const num = Number(n);
   if (!isFinite(num)) return "";
-  return "€" + Math.round(num).toLocaleString("en-GB");
+  // Manual thousands grouping — toLocaleString omits separators on a serverless Node
+  // built without full ICU, which would render "€2495000" instead of "€2,495,000".
+  return "€" + String(Math.round(num)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 }

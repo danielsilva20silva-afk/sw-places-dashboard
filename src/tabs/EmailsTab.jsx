@@ -112,7 +112,20 @@ export default function EmailsTab({ leads = [], suppressedIds }) {
 
   const openModal = (seg) => setModal({ segmentKey: seg?.key || "list:all" });
 
-  const onSegmentSaved = () => { setSegModal(null); refresh(); };
+  // Show the new/edited segment immediately from the saved row, then refresh to reconcile.
+  // (refresh() awaits several fetches incl. the now-slower properties op, so don't make the
+  // list wait on it.)
+  const onSegmentSaved = (saved) => {
+    setSegModal(null);
+    if (saved && saved.id != null) {
+      setCustomRows((rows) => {
+        const i = rows.findIndex((r) => String(r.id) === String(saved.id));
+        if (i >= 0) { const next = rows.slice(); next[i] = saved; return next; }
+        return [...rows, saved];
+      });
+    }
+    refresh();
+  };
   const confirmDelete = async () => {
     const t = deleteTarget;
     setDeleteTarget(null);

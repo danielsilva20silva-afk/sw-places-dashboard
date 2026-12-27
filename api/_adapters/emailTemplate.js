@@ -19,9 +19,27 @@ function safeUrl(u) {
 const FOOTER_NOTE =
   "You're receiving this because you enquired about properties with Brandon van Riet.";
 
+// Group an integer string with thousands commas — no locale/ICU dependency (serverless
+// Node may be built without full ICU, where toLocaleString omits the separators).
+function groupThousands(intStr) {
+  return intStr.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+}
+
+// Present a price identically in the HTML and text parts. A bare number (2495000) or a
+// separator-less string ("€2495000" / "2495000") is grouped to "€2,495,000"; anything
+// already grouped or non-numeric ("€2,495,000", "Price on request", "From €2M", "") is
+// left untouched. Idempotent — safe on top of formatEuro's output.
+function displayPrice(v) {
+  if (v == null) return "";
+  if (typeof v === "number") return isFinite(v) ? "€" + groupThousands(String(Math.round(v))) : "";
+  const s = String(v).trim();
+  const m = s.match(/^€?\s*(\d+)$/); // pure number, optional leading € — the only case to reshape
+  return m ? "€" + groupThousands(m[1]) : s;
+}
+
 function propertyCard(p) {
   const title = esc(p.title || "Property");
-  const price = esc(p.price || "");
+  const price = esc(displayPrice(p.price));
   const location = esc(p.location || "");
   const img = safeUrl(p.photo);
   const link = safeUrl(p.link);
@@ -91,7 +109,7 @@ export function renderCampaignEmail({
   const t = [brandName.toUpperCase(), ""];
   if (intro) t.push(intro, "");
   for (const p of props) {
-    const line = [p.title, p.price, p.location].filter(Boolean).join(" — ");
+    const line = [p.title, displayPrice(p.price), p.location].filter(Boolean).join(" — ");
     if (line) t.push(line);
     const link = safeUrl(p.link);
     if (link) t.push(`  View property: ${link}`);
