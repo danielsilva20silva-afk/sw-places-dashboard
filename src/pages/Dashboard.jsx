@@ -11,6 +11,7 @@ import { appendNote } from "../notesFormat";
 import * as api from "../api";
 import Avatar from "../components/Avatar";
 import ThemeToggle from "../components/ThemeToggle";
+import Sidebar, { SIDEBAR_W, SIDEBAR_W_COLLAPSED } from "../components/Sidebar";
 import { useThemeMode, isBrandonTheme } from "../useTheme";
 import LeadDrawer from "../components/LeadDrawer";
 import EventModal from "../components/EventModal";
@@ -86,6 +87,22 @@ export default function Dashboard({ onLogout }) {
   }, []);
 
   const isMobile = useIsMobile();
+  // brandon swaps the top nav for a fixed left sidebar on wide viewports (≥768px);
+  // below that it falls back to the existing top-bar + hamburger. swplaces always
+  // uses the top nav (showSidebar stays false → byte-identical). `headerMobile`
+  // lets the shared header show its hamburger for brandon up to 768px while
+  // swplaces keeps its own 640px switch.
+  const isNarrow = useIsMobile(768);
+  const showSidebar = themed && !isNarrow;
+  const headerMobile = themed ? isNarrow : isMobile;
+  const [collapsed, setCollapsed] = useState(() => {
+    try { return localStorage.getItem("brandon.sidebarCollapsed") === "1"; } catch { return false; }
+  });
+  const toggleCollapsed = () => setCollapsed((c) => {
+    const n = !c;
+    try { localStorage.setItem("brandon.sidebarCollapsed", n ? "1" : "0"); } catch { /* ignore */ }
+    return n;
+  });
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef(null);
   useEffect(() => {
@@ -682,180 +699,90 @@ export default function Dashboard({ onLogout }) {
   const leadsQueryKey = leadsQuery ? JSON.stringify(leadsQuery) : "none";
 
   // Notifications panel: full-width sheet on mobile (never clipped), anchored dropdown on desktop
-  const notifPanelStyle = isMobile
+  const notifPanelStyle = headerMobile
     ? { position: "fixed", top: "calc(60px + env(safe-area-inset-top))", left: 12, right: 12, zIndex: 200, background: "var(--pop-bg, white)", border: "1px solid var(--border, transparent)", borderRadius: 16, overflow: "hidden", boxShadow: "var(--shadow-pop, 0 12px 48px rgba(0,0,0,0.15), 0 0 0 1px rgba(0,0,0,0.06))" }
     : { position: "absolute", top: "calc(100% + 10px)", right: 0, zIndex: 200, background: "var(--pop-bg, white)", border: "1px solid var(--border, transparent)", borderRadius: 16, width: 320, overflow: "hidden", boxShadow: "var(--shadow-pop, 0 12px 48px rgba(0,0,0,0.15), 0 0 0 1px rgba(0,0,0,0.06))" };
 
-  return (
-    <div style={{ fontFamily: "'Inter', -apple-system, sans-serif", background: "var(--app-bg, #F4F4F2)", backgroundImage: "var(--app-bg-image, none)", backgroundAttachment: "fixed", color: "var(--text, inherit)", minHeight: "100vh", maxWidth: "100%", overflowX: "hidden" }}>
-      {/* Header */}
-      <div style={{ background: "var(--header-bg, #111)", borderBottom: "1px solid var(--header-border, transparent)", backdropFilter: "var(--header-blur, none)", WebkitBackdropFilter: "var(--header-blur, none)", position: "sticky", top: 0, zIndex: 40, paddingTop: "env(safe-area-inset-top)" }}>
-        <div style={{ maxWidth: 1200, margin: "0 auto", padding: "0 calc(16px + env(safe-area-inset-right)) 0 calc(16px + env(safe-area-inset-left))", display: "flex", alignItems: "center", justifyContent: "space-between", height: 54 }}>
-          <div onClick={() => selectTab("dashboard")} title="Ir para o Dashboard"
-            onMouseEnter={e => e.currentTarget.style.opacity = "0.75"}
-            onMouseLeave={e => e.currentTarget.style.opacity = "1"}
-            style={{ display: "flex", alignItems: "center", gap: 10, cursor: "pointer", transition: "opacity 0.15s" }}>
-            <div style={{ width: 28, height: 28, background: GOLD, borderRadius: 7, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 12, fontWeight: 700, color: "#000" }}>{branding.logoMonogram}</div>
-            <span style={{ fontSize: 14, fontWeight: 600, color: "var(--nav-text, white)", letterSpacing: "-0.3px" }}>{branding.logoText}</span>
+  // The notifications panel body — extracted so it can live in the header dropdown
+  // (top-nav) OR the sidebar popover (brandon wide). Identical markup either place.
+  const notifPanelInner = (
+    <>
+      <div style={{ padding: "16px 18px 12px", borderBottom: "1px solid var(--border-soft, #F0F0F0)", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+        <p style={{ fontSize: 14, fontWeight: 700, color: "var(--text, #111)", margin: 0 }}>{t("notif_title")}</p>
+        <span style={{ fontSize: 11, color: "var(--text-muted, #888)" }}>{newLeads.length + upcomingMeetings.length} {t("notif_new_suffix")}</span>
+      </div>
+      {newLeads.length > 0 && (
+        <div>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "12px 18px 6px" }}>
+            <p style={{ fontSize: 10, color: "var(--text-faint, #AAA)", textTransform: "uppercase", letterSpacing: "0.5px", fontWeight: 600, margin: 0 }}>{t("notif_new_leads")}</p>
+            <button onClick={markAllSeen} style={{ fontSize: 11, color: "var(--text-muted, #888)", cursor: "pointer", background: "none", border: "none", padding: 0 }}>{t("notif_mark_all")}</button>
           </div>
-          {!isMobile && (
-            <div style={{ display: "flex", gap: 2 }}>
-              {tabs.map(([tab, label]) => (
-                <button key={tab} onClick={() => selectTab(tab)} style={{
-                  padding: "5px 14px", borderRadius: "var(--nav-radius, 8px)", fontSize: 13, fontWeight: 500, border: "none", cursor: "pointer",
-                  background: shownTab ===tab ? "var(--nav-active-bg, rgba(255,255,255,0.12))" : "transparent",
-                  color: shownTab ===tab ? "var(--nav-text, white)" : "var(--nav-text-dim, rgba(255,255,255,0.4))",
-                }}>{label}</button>
-              ))}
-            </div>
-          )}
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <div ref={notifRef} style={{ position: "relative" }}>
-            <button onClick={toggleNotifications} style={{
-              display: "flex", alignItems: "center", gap: 6,
-              border: "none", cursor: "pointer", padding: "4px 8px", borderRadius: 8,
-              background: notifOpen ? "var(--nav-hover-bg, rgba(255,255,255,0.1))" : "transparent",
-            }}>
-              <span style={{ fontSize: 16 }}>🔔</span>
-              {unseenNewLeads.length > 0 && (
-                <span style={{
-                  background: GOLD, color: "#000", borderRadius: 20,
-                  fontSize: 11, fontWeight: 700, padding: "1px 7px", lineHeight: "18px",
-                }}>
-                  {unseenNewLeads.length}
-                </span>
-              )}
-            </button>
-
-            {notifOpen && (
-              <div style={notifPanelStyle}>
-                <div style={{ padding: "16px 18px 12px", borderBottom: "1px solid var(--border-soft, #F0F0F0)", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <p style={{ fontSize: 14, fontWeight: 700, color: "var(--text, #111)", margin: 0 }}>{t("notif_title")}</p>
-                  <span style={{ fontSize: 11, color: "var(--text-muted, #888)" }}>{newLeads.length + upcomingMeetings.length} {t("notif_new_suffix")}</span>
+          <div style={{ maxHeight: 280, overflowY: "auto" }}>
+            {newLeads.map(lead => {
+              const unread = !seenLeadIds.includes(lead.id);
+              return (
+                <div key={lead.id} onClick={() => { markSeen(lead.id); setDrawerLead(lead); setNotifOpen(false); }} style={{
+                  display: "flex", alignItems: "center", gap: 10, padding: "10px 18px",
+                  cursor: "pointer", transition: "background 0.1s",
+                }}
+                  onMouseEnter={e => e.currentTarget.style.background = "var(--surface-hover, #FAFAFA)"}
+                  onMouseLeave={e => e.currentTarget.style.background = "transparent"}
+                >
+                  <span style={{ width: 6, height: 6, borderRadius: "50%", background: unread ? "var(--info, #3B82F6)" : "transparent", flexShrink: 0 }} />
+                  <Avatar name={lead.name} size={32} />
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <p style={{ fontSize: 13, fontWeight: unread ? 700 : 400, color: unread ? "var(--text, #111)" : "var(--text-muted, #555)", margin: 0 }}>{lead.name}</p>
+                    <p style={{ fontSize: 11, color: "var(--text-muted, #888)", margin: "2px 0 0" }}>{lead.budget} · {lead.intention}</p>
+                  </div>
+                  <span style={{ fontSize: 11, color: "var(--text-ghost, #CCC)", flexShrink: 0 }}>{relDate(lead.date)}</span>
                 </div>
-
-                {/* New leads */}
-                {newLeads.length > 0 && (
-                  <div>
-                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "12px 18px 6px" }}>
-                      <p style={{ fontSize: 10, color: "var(--text-faint, #AAA)", textTransform: "uppercase", letterSpacing: "0.5px", fontWeight: 600, margin: 0 }}>{t("notif_new_leads")}</p>
-                      <button onClick={markAllSeen} style={{ fontSize: 11, color: "var(--text-muted, #888)", cursor: "pointer", background: "none", border: "none", padding: 0 }}>{t("notif_mark_all")}</button>
-                    </div>
-                    <div style={{ maxHeight: 280, overflowY: "auto" }}>
-                      {newLeads.map(lead => {
-                        const unread = !seenLeadIds.includes(lead.id);
-                        return (
-                          <div key={lead.id} onClick={() => { markSeen(lead.id); setDrawerLead(lead); setNotifOpen(false); }} style={{
-                            display: "flex", alignItems: "center", gap: 10, padding: "10px 18px",
-                            cursor: "pointer", transition: "background 0.1s",
-                          }}
-                            onMouseEnter={e => e.currentTarget.style.background = "var(--surface-hover, #FAFAFA)"}
-                            onMouseLeave={e => e.currentTarget.style.background = "transparent"}
-                          >
-                            <span style={{ width: 6, height: 6, borderRadius: "50%", background: unread ? "var(--info, #3B82F6)" : "transparent", flexShrink: 0 }} />
-                            <Avatar name={lead.name} size={32} />
-                            <div style={{ flex: 1, minWidth: 0 }}>
-                              <p style={{ fontSize: 13, fontWeight: unread ? 700 : 400, color: unread ? "var(--text, #111)" : "var(--text-muted, #555)", margin: 0 }}>{lead.name}</p>
-                              <p style={{ fontSize: 11, color: "var(--text-muted, #888)", margin: "2px 0 0" }}>{lead.budget} · {lead.intention}</p>
-                            </div>
-                            <span style={{ fontSize: 11, color: "var(--text-ghost, #CCC)", flexShrink: 0 }}>{relDate(lead.date)}</span>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-
-                {/* Upcoming meetings */}
-                {upcomingMeetings.length > 0 && (
-                  <div style={{ borderTop: newLeads.length > 0 ? "1px solid var(--border-soft, #F5F5F5)" : "none" }}>
-                    <p style={{ fontSize: 10, color: "var(--text-faint, #AAA)", textTransform: "uppercase", letterSpacing: "0.5px", fontWeight: 600, padding: "12px 18px 6px", margin: 0 }}>{t("notif_upcoming")}</p>
-                    {upcomingMeetings.map(m => {
-                      const sd = m.allDay ? new Date(m.start + "T00:00") : new Date(m.start);
-                      const when = m.allDay ? t("notif_allday") : sd.toLocaleTimeString(t("date_locale"), { hour: "2-digit", minute: "2-digit" });
-                      const mon = sd.toLocaleDateString(t("date_locale"), { month: "short" });
-                      return (
-                        <div key={m.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 18px" }}>
-                          <div style={{ width: 32, height: 32, background: GOLD + "20", borderRadius: 8, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-                            <span style={{ fontSize: 12, fontWeight: 700, color: GOLD, lineHeight: 1 }}>{sd.getDate()}</span>
-                            <span style={{ fontSize: 8, color: GOLD, textTransform: "uppercase" }}>{mon}</span>
-                          </div>
-                          <div style={{ minWidth: 0 }}>
-                            <p style={{ fontSize: 13, fontWeight: 600, color: "var(--text, #111)", margin: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{eventTitle(m)}</p>
-                            <p style={{ fontSize: 11, color: "var(--text-muted, #888)", margin: "2px 0 0" }}>{when}{m.location ? ` · ${m.location}` : ""}</p>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-
-                {/* Not contacted warning */}
-                {notContacted.length > 0 && (
-                  <div style={{ borderTop: "1px solid var(--border-soft, #F5F5F5)", padding: "12px 18px", background: "var(--warn-bg, #FFFBEB)" }}>
-                    <p style={{ fontSize: 12, color: "var(--warn, #92400E)", margin: 0, fontWeight: 500 }}>
-                      ⚠️ {notContacted.length} lead{notContacted.length > 1 ? "s" : ""} {t("notif_stale_suffix")}
-                    </p>
-                  </div>
-                )}
-
-                <div style={{ padding: "12px 18px", borderTop: "1px solid var(--border-soft, #F0F0F0)" }}>
-                  <button onClick={() => { selectTab("leads"); setNotifOpen(false); }} style={{
-                    width: "100%", background: "var(--btn-primary-bg, #111)", color: "var(--btn-primary-text, white)", border: "none",
-                    borderRadius: 10, padding: "10px", fontSize: 13, fontWeight: 600, cursor: "pointer",
-                  }}>{t("notif_view_all")}</button>
-                </div>
-              </div>
-            )}
-            </div>
-            {themed && !isMobile && <ThemeToggle />}
-            {!isMobile && (
-              <button onClick={onLogout} title={t("logout_title")} style={{
-                background: "var(--nav-chip-bg, rgba(255,255,255,0.08))", color: "var(--nav-chip-text, rgba(255,255,255,0.7))",
-                border: "none", borderRadius: 8, padding: "5px 12px",
-                fontSize: 13, fontWeight: 500, cursor: "pointer",
-              }}>{t("logout")}</button>
-            )}
-            {isMobile && (
-              <div ref={menuRef} style={{ position: "relative" }}>
-                <button onClick={() => setMenuOpen(o => !o)} aria-label="Menu" title="Menu" style={{
-                  display: "flex", alignItems: "center", justifyContent: "center",
-                  background: menuOpen ? "var(--nav-hover-bg, rgba(255,255,255,0.1))" : "transparent",
-                  border: "none", color: "var(--nav-text, white)", fontSize: 20, lineHeight: 1,
-                  cursor: "pointer", padding: "4px 8px", borderRadius: 8,
-                }}>☰</button>
-                {menuOpen && (
-                  <div style={{
-                    position: "absolute", top: "calc(100% + 10px)", right: 0, zIndex: 200,
-                    background: "var(--pop-bg, white)", border: "1px solid var(--border, transparent)", borderRadius: 14, width: 200, overflow: "hidden",
-                    boxShadow: "var(--shadow-pop, 0 12px 48px rgba(0,0,0,0.15), 0 0 0 1px rgba(0,0,0,0.06))",
-                  }}>
-                    {tabs.map(([tab, label]) => (
-                      <button key={tab} onClick={() => { selectTab(tab); setMenuOpen(false); }} style={{
-                        display: "block", width: "100%", textAlign: "left", padding: "12px 16px",
-                        border: "none", cursor: "pointer", fontSize: 14,
-                        background: shownTab ===tab ? "var(--surface-2, #F8F7F4)" : "transparent",
-                        color: shownTab ===tab ? "var(--text, #111)" : "var(--text-muted, #555)",
-                        fontWeight: shownTab ===tab ? 600 : 500,
-                        borderLeft: `3px solid ${shownTab ===tab ? GOLD : "transparent"}`,
-                      }}>{label}</button>
-                    ))}
-                    {themed && <ThemeToggle variant="row" onToggle={() => setMenuOpen(false)} />}
-                    <button onClick={() => { setMenuOpen(false); onLogout(); }} style={{
-                      display: "block", width: "100%", textAlign: "left", padding: "12px 16px",
-                      border: "none", borderTop: "1px solid var(--border-soft, #F0F0F0)", background: "transparent",
-                      color: "var(--danger, #DC2626)", fontSize: 14, fontWeight: 500, cursor: "pointer",
-                    }}>{t("logout")}</button>
-                  </div>
-                )}
-              </div>
-            )}
+              );
+            })}
           </div>
         </div>
+      )}
+      {upcomingMeetings.length > 0 && (
+        <div style={{ borderTop: newLeads.length > 0 ? "1px solid var(--border-soft, #F5F5F5)" : "none" }}>
+          <p style={{ fontSize: 10, color: "var(--text-faint, #AAA)", textTransform: "uppercase", letterSpacing: "0.5px", fontWeight: 600, padding: "12px 18px 6px", margin: 0 }}>{t("notif_upcoming")}</p>
+          {upcomingMeetings.map(m => {
+            const sd = m.allDay ? new Date(m.start + "T00:00") : new Date(m.start);
+            const when = m.allDay ? t("notif_allday") : sd.toLocaleTimeString(t("date_locale"), { hour: "2-digit", minute: "2-digit" });
+            const mon = sd.toLocaleDateString(t("date_locale"), { month: "short" });
+            return (
+              <div key={m.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 18px" }}>
+                <div style={{ width: 32, height: 32, background: GOLD + "20", borderRadius: 8, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                  <span style={{ fontSize: 12, fontWeight: 700, color: GOLD, lineHeight: 1 }}>{sd.getDate()}</span>
+                  <span style={{ fontSize: 8, color: GOLD, textTransform: "uppercase" }}>{mon}</span>
+                </div>
+                <div style={{ minWidth: 0 }}>
+                  <p style={{ fontSize: 13, fontWeight: 600, color: "var(--text, #111)", margin: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{eventTitle(m)}</p>
+                  <p style={{ fontSize: 11, color: "var(--text-muted, #888)", margin: "2px 0 0" }}>{when}{m.location ? ` · ${m.location}` : ""}</p>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+      {notContacted.length > 0 && (
+        <div style={{ borderTop: "1px solid var(--border-soft, #F5F5F5)", padding: "12px 18px", background: "var(--warn-bg, #FFFBEB)" }}>
+          <p style={{ fontSize: 12, color: "var(--warn, #92400E)", margin: 0, fontWeight: 500 }}>
+            ⚠️ {notContacted.length} lead{notContacted.length > 1 ? "s" : ""} {t("notif_stale_suffix")}
+          </p>
+        </div>
+      )}
+      <div style={{ padding: "12px 18px", borderTop: "1px solid var(--border-soft, #F0F0F0)" }}>
+        <button onClick={() => { selectTab("leads"); setNotifOpen(false); }} style={{
+          width: "100%", background: "var(--btn-primary-bg, #111)", color: "var(--btn-primary-text, white)", border: "none",
+          borderRadius: 10, padding: "10px", fontSize: 13, fontWeight: 600, cursor: "pointer",
+        }}>{t("notif_view_all")}</button>
       </div>
+    </>
+  );
 
-      <div style={{ maxWidth: 1200, margin: "0 auto", padding: "24px calc(16px + env(safe-area-inset-right)) calc(48px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left))" }}>
-
+  // Shared content body (loading + the active tab) — rendered inside the top-nav
+  // wrapper (swplaces / brandon mobile) or the sidebar-offset wrapper (brandon wide).
+  const bodyEl = (
+    <>
         {loading && (
           <div style={{ padding: "80px 0", textAlign: "center", color: "var(--text-faint, #999)", fontSize: 14 }}>{t("loading_leads")}</div>
         )}
@@ -897,7 +824,132 @@ export default function Dashboard({ onLogout }) {
             {shownTab ==="ana" && <AnaTab />}
           </>
         )}
+    </>
+  );
+
+  // Top-nav header (swplaces always; brandon only on narrow viewports — brandon
+  // wide uses the sidebar instead). `headerMobile` drives the desktop-tabs ⇆
+  // hamburger switch (640px for swplaces, 768px for brandon).
+  const headerEl = (
+    <div style={{ background: "var(--header-bg, #111)", borderBottom: "1px solid var(--header-border, transparent)", backdropFilter: "var(--header-blur, none)", WebkitBackdropFilter: "var(--header-blur, none)", position: "sticky", top: 0, zIndex: 40, paddingTop: "env(safe-area-inset-top)" }}>
+        <div style={{ maxWidth: 1200, margin: "0 auto", padding: "0 calc(16px + env(safe-area-inset-right)) 0 calc(16px + env(safe-area-inset-left))", display: "flex", alignItems: "center", justifyContent: "space-between", height: 54 }}>
+          <div onClick={() => selectTab("dashboard")} title="Ir para o Dashboard"
+            onMouseEnter={e => e.currentTarget.style.opacity = "0.75"}
+            onMouseLeave={e => e.currentTarget.style.opacity = "1"}
+            style={{ display: "flex", alignItems: "center", gap: 10, cursor: "pointer", transition: "opacity 0.15s" }}>
+            <div style={{ width: 28, height: 28, background: GOLD, borderRadius: 7, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 12, fontWeight: 700, color: "#000" }}>{branding.logoMonogram}</div>
+            <span style={{ fontSize: 14, fontWeight: 600, color: "var(--nav-text, white)", letterSpacing: "-0.3px" }}>{branding.logoText}</span>
+          </div>
+          {!headerMobile && (
+            <div style={{ display: "flex", gap: 2 }}>
+              {tabs.map(([tab, label]) => (
+                <button key={tab} onClick={() => selectTab(tab)} style={{
+                  padding: "5px 14px", borderRadius: "var(--nav-radius, 8px)", fontSize: 13, fontWeight: 500, border: "none", cursor: "pointer",
+                  background: shownTab ===tab ? "var(--nav-active-bg, rgba(255,255,255,0.12))" : "transparent",
+                  color: shownTab ===tab ? "var(--nav-text, white)" : "var(--nav-text-dim, rgba(255,255,255,0.4))",
+                }}>{label}</button>
+              ))}
+            </div>
+          )}
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <div ref={notifRef} style={{ position: "relative" }}>
+            <button onClick={toggleNotifications} style={{
+              display: "flex", alignItems: "center", gap: 6,
+              border: "none", cursor: "pointer", padding: "4px 8px", borderRadius: 8,
+              background: notifOpen ? "var(--nav-hover-bg, rgba(255,255,255,0.1))" : "transparent",
+            }}>
+              <span style={{ fontSize: 16 }}>🔔</span>
+              {unseenNewLeads.length > 0 && (
+                <span style={{
+                  background: GOLD, color: "#000", borderRadius: 20,
+                  fontSize: 11, fontWeight: 700, padding: "1px 7px", lineHeight: "18px",
+                }}>
+                  {unseenNewLeads.length}
+                </span>
+              )}
+            </button>
+            {notifOpen && (<div style={notifPanelStyle}>{notifPanelInner}</div>)}
+            </div>
+            {themed && !headerMobile && <ThemeToggle />}
+            {!headerMobile && (
+              <button onClick={onLogout} title={t("logout_title")} style={{
+                background: "var(--nav-chip-bg, rgba(255,255,255,0.08))", color: "var(--nav-chip-text, rgba(255,255,255,0.7))",
+                border: "none", borderRadius: 8, padding: "5px 12px",
+                fontSize: 13, fontWeight: 500, cursor: "pointer",
+              }}>{t("logout")}</button>
+            )}
+            {headerMobile && (
+              <div ref={menuRef} style={{ position: "relative" }}>
+                <button onClick={() => setMenuOpen(o => !o)} aria-label="Menu" title="Menu" style={{
+                  display: "flex", alignItems: "center", justifyContent: "center",
+                  background: menuOpen ? "var(--nav-hover-bg, rgba(255,255,255,0.1))" : "transparent",
+                  border: "none", color: "var(--nav-text, white)", fontSize: 20, lineHeight: 1,
+                  cursor: "pointer", padding: "4px 8px", borderRadius: 8,
+                }}>☰</button>
+                {menuOpen && (
+                  <div style={{
+                    position: "absolute", top: "calc(100% + 10px)", right: 0, zIndex: 200,
+                    background: "var(--pop-bg, white)", border: "1px solid var(--border, transparent)", borderRadius: 14, width: 200, overflow: "hidden",
+                    boxShadow: "var(--shadow-pop, 0 12px 48px rgba(0,0,0,0.15), 0 0 0 1px rgba(0,0,0,0.06))",
+                  }}>
+                    {tabs.map(([tab, label]) => (
+                      <button key={tab} onClick={() => { selectTab(tab); setMenuOpen(false); }} style={{
+                        display: "block", width: "100%", textAlign: "left", padding: "12px 16px",
+                        border: "none", cursor: "pointer", fontSize: 14,
+                        background: shownTab ===tab ? "var(--surface-2, #F8F7F4)" : "transparent",
+                        color: shownTab ===tab ? "var(--text, #111)" : "var(--text-muted, #555)",
+                        fontWeight: shownTab ===tab ? 600 : 500,
+                        borderLeft: `3px solid ${shownTab ===tab ? GOLD : "transparent"}`,
+                      }}>{label}</button>
+                    ))}
+                    {themed && <ThemeToggle variant="row" onToggle={() => setMenuOpen(false)} />}
+                    <button onClick={() => { setMenuOpen(false); onLogout(); }} style={{
+                      display: "block", width: "100%", textAlign: "left", padding: "12px 16px",
+                      border: "none", borderTop: "1px solid var(--border-soft, #F0F0F0)", background: "transparent",
+                      color: "var(--danger, #DC2626)", fontSize: 14, fontWeight: 500, cursor: "pointer",
+                    }}>{t("logout")}</button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
       </div>
+  );
+
+  // Full-width fluid gutters offset by the sidebar (brandon wide); otherwise the
+  // original centered 1200px column — byte-identical for swplaces + brandon mobile.
+  const contentWrap = showSidebar
+    ? { width: "100%", margin: 0, boxSizing: "border-box", padding: "24px clamp(20px, 2.4vw, 32px) calc(48px + env(safe-area-inset-bottom))" }
+    : { maxWidth: 1200, margin: "0 auto", padding: "24px calc(16px + env(safe-area-inset-right)) calc(48px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left))" };
+
+  return (
+    <div style={{ fontFamily: "'Inter', -apple-system, sans-serif", background: "var(--app-bg, #F4F4F2)", backgroundImage: "var(--app-bg-image, none)", backgroundAttachment: "fixed", color: "var(--text, inherit)", minHeight: "100vh", maxWidth: "100%", overflowX: "hidden" }}>
+      {showSidebar && (
+        <Sidebar
+          tabs={tabs}
+          shownTab={shownTab}
+          onSelectTab={selectTab}
+          collapsed={collapsed}
+          onToggleCollapse={toggleCollapsed}
+          unseenCount={unseenNewLeads.length}
+          notifOpen={notifOpen}
+          onToggleNotif={toggleNotifications}
+          notifRef={notifRef}
+          notifPanelInner={notifPanelInner}
+          onLogout={onLogout}
+        />
+      )}
+
+      {!showSidebar && headerEl}
+
+      {showSidebar ? (
+        <div style={{ marginLeft: collapsed ? SIDEBAR_W_COLLAPSED : SIDEBAR_W, transition: "margin-left .18s ease", minHeight: "100vh" }}>
+          <div style={contentWrap}>{bodyEl}</div>
+        </div>
+      ) : (
+        <div style={contentWrap}>{bodyEl}</div>
+      )}
 
       {drawerLead && (() => {
         // Resolve the freshest ENRICHED lead by id so the drawer reflects merges

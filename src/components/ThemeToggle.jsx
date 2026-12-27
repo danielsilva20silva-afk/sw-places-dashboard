@@ -3,12 +3,30 @@ import { useThemeMode, toggleThemeMode } from "../useTheme";
 // Sun/moon theme toggle (brandon only). Two shapes: a floating glass pill for the
 // header, and a full-width row for the mobile menu. Switches the data-theme value
 // instantly (see useTheme.js) and persists per device.
-export default function ThemeToggle({ variant = "pill", onToggle }) {
+export default function ThemeToggle({ variant = "pill", onToggle, collapsed = false }) {
   const theme = useThemeMode();
   const light = theme === "brandon-light";
   const handle = () => { toggleThemeMode(); if (onToggle) onToggle(); };
   const label = light ? "Dark mode" : "Light mode";
   const icon = light ? "🌙" : "☀️";
+
+  // Sidebar row — matches the nav items (icon + label, or icon-only when collapsed).
+  if (variant === "sidebar") {
+    return (
+      <button onClick={handle} title={label} aria-label={label} style={{
+        display: "flex", alignItems: "center", gap: 11, width: "100%",
+        justifyContent: collapsed ? "center" : "flex-start",
+        padding: collapsed ? "10px 0" : "9px 11px", borderRadius: 10, border: "none",
+        cursor: "pointer", font: "inherit", fontSize: 13.5, fontWeight: 500, textAlign: "left",
+        background: "transparent", color: "var(--nav-chip-text, rgba(255,255,255,0.72))", transition: "background .13s",
+      }}
+        onMouseEnter={(e) => { e.currentTarget.style.background = "var(--nav-hover-bg, rgba(255,255,255,0.08))"; }}
+        onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; }}>
+        <span aria-hidden style={{ fontSize: 15, width: 18, textAlign: "center", flexShrink: 0 }}>{icon}</span>
+        {!collapsed && <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{label}</span>}
+      </button>
+    );
+  }
 
   if (variant === "row") {
     return (
