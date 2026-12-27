@@ -3,6 +3,11 @@ import { getContext } from "./_adapters/supabase.js";
 import { getSheetsContext } from "./_adapters/googleAuth.js";
 import dataAdapter from "./_adapters/index.js";
 import { assembleAdsInsights, metaDatePreset } from "./_adapters/adsInsights.js";
+import { recipientsForSegment, findSegment, makeCustomSegment } from "./_adapters/emailSegments.js";
+import { normalizeListings, parseOgImage, extractPublishedSlugs, matchPublishedSlug, SITE_BASE } from "./_adapters/listings.js";
+import { neon } from "@neondatabase/serverless";
+import { renderCampaignEmail } from "./_adapters/emailTemplate.js";
+import { verifyUnsub, unsubUrl } from "./_emailTokens.js";
 
 /* global process */ // Node serverless runtime; eslint's config only sets browser globals.
 
@@ -1206,9 +1211,491 @@ async function handleMetaPull(req, res, supabase) {
   return res.status(200).json(summary);
 }
 
+// ═══════════════════════════ EMAILS (Phase 1) ═══════════════════════════
+// Audience segments (computed from leads), manual broadcast campaigns via Resend,
+// and one-click unsubscribe/suppression. Three Supabase tables (SQL in the setup
+// report): brandon_email_campaigns, brandon_email_events, brandon_email_suppression.
+// Everything degrades gracefully until those tables exist (clear error, no crash).
+const LEADS_TABLE = process.env.SUPABASE_LEADS_TABLE || "subscribers";
+const CAMPAIGNS_TABLE = "brandon_email_campaigns";
+const EVENTS_TABLE = "brandon_email_events";
+const SUPPRESSION_TABLE = "brandon_email_suppression";
+const SEGMENTS_TABLE = "brandon_email_segments";
+const CAMPAIGN_COLS = "id, subject, segment_key, segment_name, intro, properties, status, recipient_count, sent_count, created_at, sent_at";
+const SEGMENT_COLS = "id, name, conditions, created_at";
+
+// A Postgres "relation does not exist" (42P01) means the setup SQL hasn't been run.
+function isMissingTable(error) {
+  return !!error && (error.code === "42P01" || /does not exist/i.test(error.message || ""));
+}
+
+// Request origin (scheme + host) for building absolute unsubscribe links.
+function reqOrigin(req) {
+  const proto = s(req.headers["x-forwarded-proto"]).split(",")[0].trim() || "https";
+  const host = s(req.headers["x-forwarded-host"] || req.headers.host).split(",")[0].trim();
+  return host ? `${proto}://${host}` : "";
+}
+
+// Europe/Lisbon "DD/MM/YYYY HH:mm" — matches the notes-history marker the Activity
+// timeline parses (src/notesFormat.js), so an appended note lands on the timeline.
+function lisbonStamp(date = new Date()) {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Europe/Lisbon", day: "2-digit", month: "2-digit", year: "numeric",
+    hour: "2-digit", minute: "2-digit", hour12: false,
+  }).formatToParts(date);
+  const g = (t) => parts.find((p) => p.type === t)?.value || "";
+  let hh = g("hour"); if (hh === "24") hh = "00";
+  return `${g("day")}/${g("month")}/${g("year")} ${hh}:${g("minute")}`;
+}
+
+// Best-effort: append a dated "Newsletter sent: …" entry to a Supabase lead's
+// manual_notes (the editable notes column the Activity timeline renders). Meta-sheet
+// leads ("l:" ids) have no such column, so they're skipped. Never throws.
+async function appendLeadNote(supabase, lead, text) {
+  try {
+    if (!lead || String(lead.id).startsWith("l:")) return;
+    const entry = `[${lisbonStamp()}] ${text}`;
+    const { data } = await supabase.from(LEADS_TABLE).select("manual_notes").eq("id", lead.id).maybeSingle();
+    const base = s(data?.manual_notes).replace(/\s+$/, "");
+    const next = base ? `${base}\n${entry}` : entry;
+    await supabase.from(LEADS_TABLE).update({ manual_notes: next }).eq("id", lead.id);
+  } catch (e) {
+    console.error("[emails] appendLeadNote:", e?.message);
+  }
+}
+
+// ── suppression (unsubscribed leads) ──
+// GET → array of suppressed lead ids. Missing table degrades to [] so segment
+// counts still compute (just with nobody suppressed yet).
+async function handleEmailSuppression(req, res, supabase) {
+  if (req.method !== "GET") {
+    res.setHeader("Allow", "GET");
+    return res.status(405).json({ error: "Method not allowed" });
+  }
+  const { data, error } = await supabase.from(SUPPRESSION_TABLE).select("lead_id, email, created_at");
+  if (error) {
+    if (isMissingTable(error)) return res.status(200).json([]);
+    throw new Error(error.message);
+  }
+  return res.status(200).json(data || []);
+}
+
+// ── custom (user-defined) segments ──
+// Keep only well-formed conditions: a non-empty string field + op, and a value
+// (the pure matcher already treats an unknown field as "no match", so this is a
+// light structural guard, not a whitelist). Caps the list to avoid absurd payloads.
+function sanitizeConditions(input) {
+  if (!Array.isArray(input)) return [];
+  return input
+    .filter((c) => c && typeof c.field === "string" && c.field && typeof c.op === "string" && c.op && c.value !== undefined && c.value !== null)
+    .map((c) => ({ field: c.field, op: c.op, value: c.value }))
+    .slice(0, 20);
+}
+
+// Load every stored custom segment as a segment object (for the send path to resolve
+// a custom:<id> key). Missing table → [] so sends to built-in segments still work.
+async function loadCustomSegments(supabase) {
+  const { data, error } = await supabase.from(SEGMENTS_TABLE).select(SEGMENT_COLS);
+  if (error) {
+    if (isMissingTable(error)) return [];
+    throw new Error(error.message);
+  }
+  return (data || []).map((row) => makeCustomSegment(row));
+}
+
+// GET → array of { id, name, conditions, created_at }. POST { id?, name, conditions }
+// upserts (insert when no id, update when id) and returns the row. DELETE ?id= removes
+// one. Missing table degrades: GET → [], write → 503 setupNeeded (same as send).
+async function handleEmailSegments(req, res, supabase) {
+  if (req.method === "GET") {
+    const { data, error } = await supabase.from(SEGMENTS_TABLE).select(SEGMENT_COLS).order("created_at", { ascending: true });
+    if (error) {
+      if (isMissingTable(error)) return res.status(200).json([]);
+      throw new Error(error.message);
+    }
+    return res.status(200).json(data || []);
+  }
+
+  if (req.method === "POST") {
+    const b = req.body ?? {};
+    const name = s(b.name).trim();
+    if (!name) return res.status(400).json({ error: "Segment name is required." });
+    const conditions = sanitizeConditions(b.conditions);
+    const id = s(b.id).trim();
+
+    const row = id
+      ? await supabase.from(SEGMENTS_TABLE).update({ name, conditions }).eq("id", id).select(SEGMENT_COLS).maybeSingle()
+      : await supabase.from(SEGMENTS_TABLE).insert({ name, conditions }).select(SEGMENT_COLS).maybeSingle();
+    if (row.error) {
+      if (isMissingTable(row.error)) return res.status(503).json({ error: "Email tables aren't set up yet. Run the setup SQL (see the Emails setup guide), then try again.", setupNeeded: true });
+      throw new Error(row.error.message);
+    }
+    return res.status(200).json(row.data || { id, name, conditions });
+  }
+
+  if (req.method === "DELETE") {
+    const id = s(req.query?.id || (req.body ?? {}).id).trim();
+    if (!id) return res.status(400).json({ error: "Missing segment id." });
+    const { error } = await supabase.from(SEGMENTS_TABLE).delete().eq("id", id);
+    if (error && !isMissingTable(error)) throw new Error(error.message);
+    return res.status(200).json({ ok: true });
+  }
+
+  res.setHeader("Allow", "GET, POST, DELETE");
+  return res.status(405).json({ error: "Method not allowed" });
+}
+
+// ── campaigns (history) ──
+// GET → { campaigns, setupNeeded }. setupNeeded true when the tables aren't created
+// yet, so the UI can show a one-time setup banner while still rendering segments.
+async function handleEmailCampaigns(req, res, supabase) {
+  if (req.method === "GET") {
+    const { data, error } = await supabase.from(CAMPAIGNS_TABLE).select(CAMPAIGN_COLS).order("created_at", { ascending: false }).limit(100);
+    if (error) {
+      if (isMissingTable(error)) return res.status(200).json({ campaigns: [], setupNeeded: true });
+      throw new Error(error.message);
+    }
+    return res.status(200).json({ campaigns: data || [], setupNeeded: false });
+  }
+  res.setHeader("Allow", "GET");
+  return res.status(405).json({ error: "Method not allowed" });
+}
+
+// ── send (test or to a segment) ──
+// POST { test?:bool, testEmail?, segmentKey, subject, intro, properties[] }.
+// Recipients are resolved SERVER-SIDE (fetch leads + suppression + recompute the
+// segment) so the client can never widen the audience. Sends via Resend batch
+// (≤100/call) with a per-recipient unsubscribe link + List-Unsubscribe header,
+// records the campaign + per-lead events, and notes each lead.
+async function handleEmailSend(req, res, supabase) {
+  if (req.method !== "POST") {
+    res.setHeader("Allow", "POST");
+    return res.status(405).json({ error: "Method not allowed" });
+  }
+  const b = req.body ?? {};
+  const isTest = !!b.test;
+  const subject = s(b.subject).trim();
+  const intro = s(b.intro);
+  const properties = Array.isArray(b.properties) ? b.properties : [];
+  const segmentKey = s(b.segmentKey).trim();
+  if (!subject) return res.status(400).json({ error: "Subject is required." });
+
+  // Custom segments live in the DB — load the referenced ones so a custom:<id> key
+  // resolves exactly like a built-in does, for validation, recipient resolution AND
+  // the recorded campaign name. (Only when needed; built-in sends skip the query.)
+  let customSegs = [];
+  if (!isTest && segmentKey.startsWith("custom:")) customSegs = await loadCustomSegments(supabase);
+  if (!isTest && !findSegment(segmentKey, customSegs)) return res.status(400).json({ error: "Pick a valid segment." });
+
+  // Confirm the tables exist up front (any one query is enough) so a send never
+  // half-completes against a missing schema.
+  const probe = await supabase.from(CAMPAIGNS_TABLE).select("id").limit(1);
+  if (probe.error && isMissingTable(probe.error)) {
+    return res.status(503).json({ error: "Email tables aren't set up yet. Run the setup SQL (see the Emails setup guide), then try again.", setupNeeded: true });
+  }
+
+  const origin = reqOrigin(req) || dashboardOrigin();
+  const from = process.env.NEWSLETTER_FROM || process.env.NOTIFY_FROM_EMAIL || "Brandon van Riet <onboarding@resend.dev>";
+  const apiKey = process.env.RESEND_API_KEY;
+
+  // Resolve recipients.
+  let recipients; // [{ id, email }]
+  let allLeads = null; // kept for the post-send timeline notes (avoids a re-fetch)
+  if (isTest) {
+    const testEmail = s(b.testEmail).trim() || s(process.env.NOTIFY_TEST_EMAIL).trim();
+    if (!testEmail) return res.status(400).json({ error: "No test address. Set NOTIFY_TEST_EMAIL or enter an email." });
+    recipients = [{ id: "test", email: testEmail }];
+  } else {
+    const [leads, suppRes] = await Promise.all([
+      fetchCompositeLeads(),
+      supabase.from(SUPPRESSION_TABLE).select("lead_id"),
+    ]);
+    if (suppRes.error && !isMissingTable(suppRes.error)) throw new Error(suppRes.error.message);
+    allLeads = leads;
+    const suppressed = new Set((suppRes.data || []).map((r) => String(r.lead_id)));
+    recipients = recipientsForSegment(leads, suppressed, segmentKey, customSegs).map((l) => ({ id: l.id, email: l.email }));
+    if (recipients.length === 0) return res.status(400).json({ error: "This segment has no emailable recipients." });
+  }
+
+  // Build + send in chunks of 100 via the Resend batch endpoint.
+  const sent = [];
+  const failed = [];
+  for (let i = 0; i < recipients.length; i += 100) {
+    const chunk = recipients.slice(i, i + 100);
+    const batch = chunk.map((r) => {
+      const url = isTest ? `${origin}/api/brandon-store?resource=unsubscribe&id=test&t=preview` : unsubUrl(origin, r.id);
+      const { html, text } = renderCampaignEmail({ subject, intro, properties, unsubscribeUrl: url });
+      return {
+        from, to: [r.email], subject,
+        html: isTest ? `<div style="background:#FEF3C7;padding:10px 14px;font-family:sans-serif;font-size:13px;color:#92400E">TEST SEND — this is a preview to ${esc(r.email)}</div>${html}` : html,
+        text: isTest ? `[TEST SEND]\n\n${text}` : text,
+        headers: { "List-Unsubscribe": `<${url}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" },
+      };
+    });
+
+    if (!apiKey) {
+      // No key locally → simulate (log) so the flow is testable without sending.
+      console.log(`[emails] SIMULATED send (no RESEND_API_KEY): ${chunk.length} recipient(s), subject "${subject}"`);
+      chunk.forEach((r) => sent.push(r));
+      continue;
+    }
+    try {
+      const resp = await fetch("https://api.resend.com/emails/batch", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+        body: JSON.stringify(batch),
+      });
+      if (!resp.ok) {
+        const body = await resp.text().catch(() => "");
+        console.error(`[emails] Resend batch HTTP ${resp.status}: ${body}`);
+        chunk.forEach((r) => failed.push(r));
+      } else {
+        chunk.forEach((r) => sent.push(r));
+      }
+    } catch (e) {
+      console.error("[emails] Resend batch error:", e?.message);
+      chunk.forEach((r) => failed.push(r));
+    }
+  }
+
+  const simulated = !apiKey;
+  if (isTest) {
+    return res.status(200).json({ ok: true, test: true, simulated, sent: sent.length, failed: failed.length });
+  }
+
+  // Record the campaign, its per-lead events, and a note on each sent lead.
+  const seg = findSegment(segmentKey, customSegs);
+  let campaignId = null;
+  try {
+    const { data: camp, error: campErr } = await supabase.from(CAMPAIGNS_TABLE).insert({
+      subject, segment_key: segmentKey, segment_name: seg?.name || segmentKey, intro, properties,
+      status: "sent", recipient_count: recipients.length, sent_count: sent.length,
+      sent_at: new Date().toISOString(),
+    }).select("id").single();
+    if (campErr) throw new Error(campErr.message);
+    campaignId = camp?.id || null;
+
+    const events = [
+      ...sent.map((r) => ({ campaign_id: campaignId, lead_id: String(r.id), email: r.email, status: "sent" })),
+      ...failed.map((r) => ({ campaign_id: campaignId, lead_id: String(r.id), email: r.email, status: "failed" })),
+    ];
+    if (events.length) await supabase.from(EVENTS_TABLE).insert(events);
+  } catch (e) {
+    console.error("[emails] record campaign:", e?.message);
+  }
+
+  // Timeline note on each successfully-emailed Supabase lead (best-effort). Run the
+  // read-modify-writes CONCURRENTLY (each targets a distinct lead row) so a large
+  // send doesn't serialise hundreds of round-trips into a function timeout.
+  if (campaignId || simulated) {
+    const leads = allLeads || await fetchCompositeLeads().catch(() => []);
+    const byId = new Map(leads.map((l) => [String(l.id), l]));
+    await Promise.all(sent.map((r) => {
+      const lead = byId.get(String(r.id));
+      return lead ? appendLeadNote(supabase, lead, `Newsletter sent: ${subject}`) : null;
+    }));
+  }
+
+  return res.status(200).json({ ok: true, simulated, sent: sent.length, failed: failed.length, recipientCount: recipients.length, campaignId });
+}
+
+// ── properties (live Blue Sky Villas listings, external READ-ONLY Neon DB) ──
+// GET → { properties:[normalized], count, cached, fetchedAt } | { properties:[],
+// unavailable:true }. The DB belongs to another system: we ONLY SELECT, never write.
+// Degrades gracefully — missing NEON_LISTINGS_URL or an unreachable DB returns a soft
+// `unavailable` flag (the UI shows a notice) instead of crashing. Cached 15 min in a
+// warm per-instance memory cache (same spirit as ads-insights; the dataset is small).
+const PROPERTIES_CACHE_TTL_MS = 15 * 60 * 1000;
+let propertiesCache = null; // { at:number, payload } — survives within one warm lambda
+let neonSql = null;
+function getListingsSql() {
+  const url = process.env.NEON_LISTINGS_URL;
+  if (!url) return null;
+  if (!neonSql) neonSql = neon(url); // fetch-based driver; no persistent connection
+  return neonSql;
+}
+
+const COVER_FETCH_CONCURRENCY = 6;
+const COVER_FETCH_TIMEOUT_MS = 4000;
+
+async function fetchText(url) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), COVER_FETCH_TIMEOUT_MS);
+  try {
+    const r = await fetch(url, { signal: ctrl.signal, redirect: "follow" });
+    if (!r.ok) return null;
+    return await r.text();
+  } catch {
+    return null; // timeout / network / abort
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Match each listing against the site's OWN published index — the source of truth for
+// what has a live page (CRM `estado` over-reports: many "signed" listings aren't live).
+// On match: onSite + siteUrl. No match: onSite stays false and siteUrl null, so the card
+// shows no (dead) link and the email auto-match skips it. If the index can't be fetched,
+// everyone stays offSite — safe: better no link than a broken one.
+async function applySiteIndex(listings) {
+  const html = await fetchText(`${SITE_BASE}/properties`);
+  if (!html) return listings;
+  const published = extractPublishedSlugs(html);
+  for (const l of listings) {
+    const slug = matchPublishedSlug(l.slug, published);
+    if (slug) {
+      l.onSite = true;
+      l.siteUrl = `${SITE_BASE}/property/${slug}`;
+      if (slug !== l.slug) l.slug = slug;
+    }
+  }
+  return listings;
+}
+
+// Resolve cover photos for ON-SITE listings that have no `fotos` URL, by fetching each
+// listing's live page and reading its og:image meta tag (the one cover source that works
+// for both of the site's media systems). Only listings with a siteUrl are fetched (no
+// point hitting a 404). Runs at most once per 15-min cache rebuild. Small concurrency
+// pool + short timeout; any failure/404 leaves coverPhoto null — never throws, never
+// blocks the response for long.
+async function resolveCovers(listings) {
+  const targets = listings.filter((l) => l && l.siteUrl && !l.coverPhoto);
+  let i = 0;
+  async function worker() {
+    while (i < targets.length) {
+      const l = targets[i++];
+      const html = await fetchText(l.siteUrl);
+      l.coverPhoto = html ? parseOgImage(html) : null;
+    }
+  }
+  const pool = Array.from({ length: Math.min(COVER_FETCH_CONCURRENCY, targets.length) }, worker);
+  await Promise.all(pool);
+  return listings;
+}
+
+async function handleProperties(req, res) {
+  if (req.method !== "GET") {
+    res.setHeader("Allow", "GET");
+    return res.status(405).json({ error: "Method not allowed" });
+  }
+  // Warm cache first.
+  if (propertiesCache && Date.now() - propertiesCache.at < PROPERTIES_CACHE_TTL_MS) {
+    return res.status(200).json({ ...propertiesCache.payload, cached: true });
+  }
+
+  const sql = getListingsSql();
+  if (!sql) {
+    return res.status(200).json({ properties: [], count: 0, unavailable: true, reason: "not-configured" });
+  }
+
+  try {
+    // READ-ONLY. Only the columns the adapter maps; ordered so the warm cache is stable.
+    const rows = await sql`
+      select id, codigo, estado, nome_comercial, titulo_en, titulo_pt, propriedade,
+             zona, tipo, moeda, preco_anunciado, preco_sob_consulta, exclusivo,
+             quartos, casas_banho, suites, area_construida, slug, fotos
+      from public.listings
+      order by preco_anunciado desc nulls last`;
+    const properties = normalizeListings(rows);
+    // Match to the live site index (onSite/siteUrl), then enrich on-site listings with
+    // their og:image cover. Both run once per cache rebuild.
+    await applySiteIndex(properties);
+    await resolveCovers(properties);
+    const payload = { properties, count: properties.length, fetchedAt: new Date().toISOString() };
+    propertiesCache = { at: Date.now(), payload };
+    return res.status(200).json({ ...payload, cached: false });
+  } catch (e) {
+    console.error("[properties] neon query failed:", e?.message);
+    // Serve a stale cache if we have one; otherwise a soft unavailable notice.
+    if (propertiesCache) return res.status(200).json({ ...propertiesCache.payload, cached: true, stale: true });
+    return res.status(200).json({ properties: [], count: 0, unavailable: true, reason: "unreachable" });
+  }
+}
+
+// ── unsubscribe (public, no auth — the token is the proof) ──
+// GET  ?id=<leadId>&t=<hmac> → verify, suppress, show a branded "unsubscribed" page.
+// POST (same params) → RFC 8058 one-click; suppress and return 200 (no body needed).
+async function handleUnsubscribe(req, res, supabase) {
+  const id = s(req.query?.id).trim();
+  const token = s(req.query?.t).trim();
+  const ok = id && token && verifyUnsub(id, token);
+
+  if (req.method === "POST") {
+    if (ok) {
+      const up = await supabase.from(SUPPRESSION_TABLE).upsert({ lead_id: id }, { onConflict: "lead_id" });
+      if (up.error && !isMissingTable(up.error)) console.error("[emails] unsub upsert:", up.error.message);
+    }
+    return res.status(200).json({ ok });
+  }
+
+  res.setHeader("Content-Type", "text/html; charset=utf-8");
+  if (!ok) {
+    return res.status(400).send(unsubPage("Invalid link", "This unsubscribe link is invalid or has expired. If you'd like to stop receiving emails, just reply to one and let Brandon know."));
+  }
+  // Pull the email (nice touch on the page) before writing suppression.
+  let email = "";
+  try {
+    const leads = await fetchCompositeLeads();
+    email = s(leads.find((l) => String(l.id) === id)?.email);
+  } catch { /* non-fatal */ }
+
+  const up = await supabase.from(SUPPRESSION_TABLE).upsert({ lead_id: id, email: email || null }, { onConflict: "lead_id" });
+  if (up.error) {
+    if (isMissingTable(up.error)) {
+      return res.status(503).send(unsubPage("Not available yet", "We couldn't process this right now. Please reply to the email and Brandon will remove you."));
+    }
+    console.error("[emails] unsub upsert:", up.error.message);
+    return res.status(500).send(unsubPage("Something went wrong", "Please reply to the email and Brandon will remove you from the list."));
+  }
+  return res.status(200).send(unsubPage("You've been unsubscribed", `${email ? esc(email) + " has" : "You have"} been removed from Brandon van Riet's property updates. You won't receive any more newsletters. Changed your mind? Just reply to a previous email.`));
+}
+
+// Minimal branded HTML page for the unsubscribe endpoint.
+function unsubPage(title, body) {
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title></head>
+<body style="margin:0;background:#F0EEEA;font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:48px 16px">
+    <table role="presentation" width="440" cellpadding="0" cellspacing="0" style="width:440px;max-width:100%;background:#fff;border:1px solid #ECE9E3;border-radius:16px">
+      <tr><td style="padding:34px 34px 30px">
+        <div style="font-size:12px;font-weight:700;letter-spacing:3px;color:#C9A96E;text-transform:uppercase">Brandon van Riet</div>
+        <div style="font-size:22px;font-weight:700;color:#1a1a1a;margin-top:16px">${esc(title)}</div>
+        <div style="font-size:15px;line-height:1.6;color:#555;margin-top:10px">${body}</div>
+      </td></tr>
+    </table>
+  </td></tr></table>
+</body></html>`;
+}
+
+const esc = (v) => String(v ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+function dashboardOrigin() {
+  return (process.env.NOTIFY_DASHBOARD_URL || "https://brandon-dashboard-one.vercel.app").replace(/\/+$/, "");
+}
+
 // ───────────────────────────── dispatch ─────────────────────────────
 export default async function handler(req, res) {
   const resource = s(req.query?.resource).trim();
+
+  // Unsubscribe is PUBLIC and returns HTML, so it bypasses the JSON gates below.
+  // Still brandon-only (swplaces never sends these links); off → a plain HTML note.
+  if (resource === "unsubscribe") {
+    if (!serverConfig.emailsEnabled) {
+      res.setHeader("Content-Type", "text/html; charset=utf-8");
+      return res.status(404).send(unsubPage("Not found", "This page isn't available."));
+    }
+    const uctx = getContext();
+    if (!uctx) {
+      res.setHeader("Content-Type", "text/html; charset=utf-8");
+      return res.status(503).send(unsubPage("Not available", "We couldn't process this right now. Please reply to the email and Brandon will remove you."));
+    }
+    try {
+      return await handleUnsubscribe(req, res, uctx.supabase);
+    } catch (err) {
+      console.error("brandon-store [unsubscribe] error:", err?.message || err);
+      res.setHeader("Content-Type", "text/html; charset=utf-8");
+      return res.status(500).send(unsubPage("Something went wrong", "Please reply to the email and Brandon will remove you."));
+    }
+  }
 
   // Per-resource feature gate (each stays brandon-only, off elsewhere).
   if (resource === "links" && !serverConfig.dedupe) {
@@ -1232,9 +1719,28 @@ export default async function handler(req, res) {
   if (resource === "meta-pull" && !serverConfig.adsInsights) {
     return res.status(403).json({ error: "Indisponível para este cliente." });
   }
-  const KNOWN = ["links", "templates", "greetings", "actions", "archive", "ads-insights", "meta-pull"];
+  // Emails feature (segments / campaigns / suppression) — brandon-only.
+  if ((resource === "email-campaigns" || resource === "email-suppression" || resource === "email-send" || resource === "email-segments") && !serverConfig.emailsEnabled) {
+    return res.status(403).json({ error: "Emails aren't available for this client." });
+  }
+  // Properties feature (live BSV listings from the external Neon DB) — brandon-only.
+  if (resource === "properties" && !serverConfig.propertiesEnabled) {
+    return res.status(403).json({ error: "Properties aren't available for this client." });
+  }
+  const KNOWN = ["links", "templates", "greetings", "actions", "archive", "ads-insights", "meta-pull", "email-campaigns", "email-suppression", "email-send", "email-segments", "properties"];
   if (!KNOWN.includes(resource)) {
-    return res.status(400).json({ error: "resource inválido (usa 'links', 'templates', 'greetings', 'actions', 'archive', 'ads-insights' ou 'meta-pull')." });
+    return res.status(400).json({ error: "resource inválido (usa 'links', 'templates', 'greetings', 'actions', 'archive', 'ads-insights', 'meta-pull', 'email-campaigns', 'email-suppression', 'email-send', 'email-segments', 'properties' ou 'unsubscribe')." });
+  }
+
+  // Properties reads the external Neon DB, not Supabase — route it before the Supabase
+  // context check so it works independently (and degrades on its own if Neon is unset).
+  if (resource === "properties") {
+    try {
+      return await handleProperties(req, res);
+    } catch (err) {
+      console.error("brandon-store [properties] error:", err?.message || err);
+      return res.status(200).json({ properties: [], count: 0, unavailable: true, reason: "error" });
+    }
   }
 
   // Supabase configured? (missing env → friendly, never a crash)
@@ -1250,6 +1756,10 @@ export default async function handler(req, res) {
     if (resource === "archive") return await handleArchive(req, res, ctx.supabase);
     if (resource === "ads-insights") return await handleAdsInsights(req, res, ctx.supabase);
     if (resource === "meta-pull") return await handleMetaPull(req, res, ctx.supabase);
+    if (resource === "email-campaigns") return await handleEmailCampaigns(req, res, ctx.supabase);
+    if (resource === "email-suppression") return await handleEmailSuppression(req, res, ctx.supabase);
+    if (resource === "email-send") return await handleEmailSend(req, res, ctx.supabase);
+    if (resource === "email-segments") return await handleEmailSegments(req, res, ctx.supabase);
     return await handleTemplates(req, res, ctx.supabase);
   } catch (err) {
     if (err?.expose) return res.status(err.status).json({ error: err.message });

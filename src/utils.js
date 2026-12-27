@@ -233,7 +233,7 @@ export function buildChartData(leads) {
     const d = new Date(anchor - i * 86400000);
     const dateStr = d.toISOString().slice(0, 10);
     days.push({
-      day: d.toLocaleDateString("pt-PT", { timeZone: "UTC", day: "numeric", month: "short" }),
+      day: d.toLocaleDateString(t("date_locale"), { timeZone: "UTC", day: "numeric", month: "short" }),
       leads: byDay.get(dateStr) || 0,
     });
   }

@@ -20,6 +20,8 @@ import DashboardTab from "../tabs/DashboardTab";
 import LeadsTab from "../tabs/LeadsTab";
 import AdsTab from "../tabs/AdsTab";
 import TemplatesTab from "../tabs/TemplatesTab";
+import EmailsTab from "../tabs/EmailsTab";
+import PropertiesTab from "../tabs/PropertiesTab";
 import NewsletterTab from "../tabs/NewsletterTab";
 import AnaTab from "../tabs/AnaTab";
 import ConversasTab from "../tabs/ConversasTab";
@@ -70,6 +72,7 @@ export default function Dashboard({ onLogout }) {
   const [links, setLinks] = useState([]); // lead-merge links (dedupe feature)
   const [actions, setActions] = useState([]); // per-lead next-action tasks
   const [archivedIds, setArchivedIds] = useState(() => new Set()); // hidden lead ids (archive feature)
+  const [emailSuppressedIds, setEmailSuppressedIds] = useState(() => new Set()); // unsubscribed lead ids (emails feature)
   const [downgradeToast, setDowngradeToast] = useState(null); // { id, from, to, attempts, prevNotes } | null
   const downgradeToastTimer = useRef(null);
   useEffect(() => () => clearTimeout(downgradeToastTimer.current), []);
@@ -78,6 +81,7 @@ export default function Dashboard({ onLogout }) {
   const actionsOn = hasFeature("actions"); // false clients: no fetch, no actions UI
   const archiveOn = hasFeature("archive"); // false clients: no fetch, nothing archived
   const followupCadenceOn = hasFeature("followupCadence"); // false clients: no Due-today panel / drawer fields
+  const emailsOn = hasFeature("emailsEnabled"); // false clients: no Emails tab, no suppression fetch, no unsubscribed badge
 
   const [notifOpen, setNotifOpen] = useState(false);
   const notifRef = useRef(null);
@@ -147,6 +151,15 @@ export default function Dashboard({ onLogout }) {
     api.getArchived().then((ids) => { if (active) setArchivedIds(new Set((ids || []).map(String))); }).catch(() => {});
     return () => { active = false; };
   }, [archiveOn]);
+
+  // Unsubscribed (email-suppressed) lead ids — powers the "unsubscribed" badge on
+  // leads. Off clients never fetch → empty set → no badge (byte-identical).
+  useEffect(() => {
+    if (!emailsOn) return;
+    let active = true;
+    api.getEmailSuppression().then((ids) => { if (active) setEmailSuppressedIds(new Set((ids || []).map(String))); }).catch(() => {});
+    return () => { active = false; };
+  }, [emailsOn]);
 
   // Apply links at read time: fold secondaries into their primary, flag detected
   // duplicates. When the feature is off this is a pass-through (byte-identical).
@@ -335,7 +348,7 @@ export default function Dashboard({ onLogout }) {
       return { ok: true };
     } catch (e) {
       setLeads(snapshot); // revert on failure
-      return { ok: false, error: e?.message || "erro" };
+      return { ok: false, error: e?.message || t("err_generic") };
     }
   };
   // Bulk-apply suggested classifications. Writes each through the normal path
@@ -416,7 +429,7 @@ export default function Dashboard({ onLogout }) {
       setLeads(ls => [created, ...ls]);
       return { ok: true };
     } catch (e) {
-      return { ok: false, error: e?.message || "erro" };
+      return { ok: false, error: e?.message || t("err_generic") };
     }
   };
 
@@ -435,7 +448,7 @@ export default function Dashboard({ onLogout }) {
       });
       return { ok: true };
     } catch (e) {
-      return { ok: false, error: e?.message || "erro" };
+      return { ok: false, error: e?.message || t("err_generic") };
     }
   };
   // Unmerge: delete the link → both records reappear independently.
@@ -445,7 +458,7 @@ export default function Dashboard({ onLogout }) {
       setLinks(ls => ls.filter(l => String(l.id) !== String(linkId)));
       return { ok: true };
     } catch (e) {
-      return { ok: false, error: e?.message || "erro" };
+      return { ok: false, error: e?.message || t("err_generic") };
     }
   };
 
@@ -495,14 +508,14 @@ export default function Dashboard({ onLogout }) {
         } catch (e) { console.warn("next-action calendar event failed (action saved anyway):", e?.message || e); }
       }
       return { ok: true };
-    } catch (e) { return { ok: false, error: e?.message || "erro" }; }
+    } catch (e) { return { ok: false, error: e?.message || t("err_generic") }; }
   };
   const editAction = async (id, fields) => {
     try {
       const a = await api.updateAction(id, fields);
       setActions(xs => xs.map(x => String(x.id) === String(id) ? a : x));
       return { ok: true };
-    } catch (e) { return { ok: false, error: e?.message || "erro" }; }
+    } catch (e) { return { ok: false, error: e?.message || t("err_generic") }; }
   };
   // Delete an action's linked Google event, best-effort (ignore if already gone).
   const deleteLinkedEvent = (action) => {
@@ -523,7 +536,7 @@ export default function Dashboard({ onLogout }) {
       await api.deleteAction(id);
       setActions(xs => xs.filter(x => String(x.id) !== String(id)));
       return { ok: true };
-    } catch (e) { return { ok: false, error: e?.message || "erro" }; }
+    } catch (e) { return { ok: false, error: e?.message || t("err_generic") }; }
   };
 
   // ── "No answer" one-click log + auto-downgrade (brandon followup cadence) ──
@@ -636,14 +649,14 @@ export default function Dashboard({ onLogout }) {
       await api.addArchived(id);
       setArchivedIds(s => { const n = new Set(s); n.add(String(id)); return n; });
       return { ok: true };
-    } catch (e) { return { ok: false, error: e?.message || "erro" }; }
+    } catch (e) { return { ok: false, error: e?.message || t("err_generic") }; }
   };
   const unarchiveLead = async (id) => {
     try {
       await api.removeArchived(id);
       setArchivedIds(s => { const n = new Set(s); n.delete(String(id)); return n; });
       return { ok: true };
-    } catch (e) { return { ok: false, error: e?.message || "erro" }; }
+    } catch (e) { return { ok: false, error: e?.message || t("err_generic") }; }
   };
 
   // Notifications / stats read the ACTIVE list so merged secondaries never
@@ -675,17 +688,18 @@ export default function Dashboard({ onLogout }) {
       setDrawerLead(lead);
       return { ok: true };
     } catch (e) {
-      return { ok: false, error: e?.message || "erro" };
+      return { ok: false, error: e?.message || t("err_generic") };
     }
   };
 
   // Only tabs whose feature flag is true render (nav + content). shownTab
   // falls back to the first enabled tab if activeTab points at a disabled one
   // (stale state / direct link) instead of rendering it.
-  const ALL_TABS = [["dashboard", "Dashboard"], ["leads", "Leads"], ["ads", "Ads"], ["templates", "Templates"], ["conversas", "Conversas"], ["recuperar", "Recuperar conversas"], ["newsletter", "Newsletter"], ["ana", "Testar Ana"]];
+  const ALL_TABS = [["dashboard", "Dashboard"], ["leads", "Leads"], ["ads", "Ads"], ["emails", "Emails"], ["properties", "Properties"], ["templates", "Templates"], ["conversas", "Conversas"], ["recuperar", "Recuperar conversas"], ["newsletter", "Newsletter"], ["ana", "Testar Ana"]];
   // A tab key usually IS its feature flag; the "ads" tab is gated by the
-  // adsInsights flag (the tab stays "ads" so URLs/labels read naturally).
-  const TAB_FEATURE = { ads: "adsInsights" };
+  // adsInsights flag, "emails" by emailsEnabled and "properties" by
+  // propertiesEnabled (the tab keys stay short so URLs/labels read naturally).
+  const TAB_FEATURE = { ads: "adsInsights", emails: "emailsEnabled", properties: "propertiesEnabled" };
   const tabFeature = (key) => TAB_FEATURE[key] || key;
   const tabs = ALL_TABS.filter(([key]) => hasFeature(tabFeature(key)));
   const shownTab = hasFeature(tabFeature(activeTab)) ? activeTab : (tabs[0]?.[0] || "dashboard");
@@ -807,10 +821,14 @@ export default function Dashboard({ onLogout }) {
             )}
 
             {shownTab ==="leads" && (
-              <LeadsTab key={leadsQueryKey} leads={activeLeads} onOpenLead={openLead} onStatusChange={changeStatus} onCreateLead={addLead} actionsView={actionsView} archiveOn={archiveOn} archivedLeads={archivedLeads} onUnarchive={unarchiveLead} onApplyClassifications={applyClassifications} initialFilters={leadsQuery} followupsView={followupCadenceOn ? followupsView : null} />
+              <LeadsTab key={leadsQueryKey} leads={activeLeads} onOpenLead={openLead} onStatusChange={changeStatus} onCreateLead={addLead} actionsView={actionsView} archiveOn={archiveOn} archivedLeads={archivedLeads} onUnarchive={unarchiveLead} onApplyClassifications={applyClassifications} initialFilters={leadsQuery} followupsView={followupCadenceOn ? followupsView : null} suppressedIds={emailsOn ? emailSuppressedIds : undefined} />
             )}
 
             {shownTab ==="ads" && <AdsTab />}
+
+            {shownTab ==="emails" && <EmailsTab leads={activeLeads} suppressedIds={[...emailSuppressedIds]} />}
+
+            {shownTab ==="properties" && <PropertiesTab />}
 
             {shownTab ==="templates" && <TemplatesTab leads={activeLeads} />}
 
@@ -841,7 +859,7 @@ export default function Dashboard({ onLogout }) {
   const headerEl = (
     <div style={{ background: "var(--header-bg, #111)", borderBottom: "1px solid var(--header-border, transparent)", backdropFilter: "var(--header-blur, none)", WebkitBackdropFilter: "var(--header-blur, none)", position: "sticky", top: 0, zIndex: 40, paddingTop: "env(safe-area-inset-top)" }}>
         <div style={{ maxWidth: 1200, margin: "0 auto", padding: "0 calc(16px + env(safe-area-inset-right)) 0 calc(16px + env(safe-area-inset-left))", display: "flex", alignItems: "center", justifyContent: "space-between", height: 54 }}>
-          <div onClick={() => selectTab("dashboard")} title="Ir para o Dashboard"
+          <div onClick={() => selectTab("dashboard")} title={t("nav_go_dashboard")}
             onMouseEnter={e => e.currentTarget.style.opacity = "0.75"}
             onMouseLeave={e => e.currentTarget.style.opacity = "1"}
             style={{ display: "flex", alignItems: "center", gap: 10, cursor: "pointer", transition: "opacity 0.15s" }}>
@@ -1013,6 +1031,7 @@ export default function Dashboard({ onLogout }) {
             isArchived={archiveOn && archivedIds.has(id)}
             onArchive={archiveLead}
             onUnarchive={unarchiveLead}
+            isUnsubscribed={emailsOn && emailSuppressedIds.has(id)}
           />
         );
       })()}
@@ -1022,7 +1041,7 @@ export default function Dashboard({ onLogout }) {
           prefill={meetingFlow.prefill}
           onSaved={() => { updateStatus(meetingFlow.leadId, calendarTriggerStatus); setMeetingFlow(null); setCalReload(r => r + 1); }}
           onClose={() => {
-            const keep = window.confirm(`Não criaste o evento no calendário.\n\nMarcar mesmo assim o lead como "${calendarTriggerStatus}"?`);
+            const keep = window.confirm(t("cal_skip_confirm").replace("{status}", calendarTriggerStatus));
             if (keep) updateStatus(meetingFlow.leadId, calendarTriggerStatus);
             setMeetingFlow(null);
           }}

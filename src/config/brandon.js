@@ -281,6 +281,9 @@ export default {
     cal_title_required: "Title is required.",
     cal_delete_confirm: "Delete this event from the calendar?",
     cal_delete_failed: "Couldn't delete.",
+    cal_skip_confirm: "You haven't created the calendar event.\n\nMark the lead as \"{status}\" anyway?",
+    nav_go_dashboard: "Go to Dashboard",
+    err_generic: "error",
     cal_ends_at_prefix: "ends at",
     cal_ends_on_prefix: "ends",
     cal_rem_none: "No notification",
@@ -407,6 +410,8 @@ export default {
     classSuggest: true, // suggested A/B/C from the Meta form's Intent answer (suggest, never auto-assign)
     followupCadence: true, // derived follow-up cadence engine + "Due today" panel (src/followups.js)
     adsInsights: true,  // "Ads" page — Meta Ads creative performance × lead quality (api/brandon-store.js?resource=ads-insights)
+    emailsEnabled: true, // "Emails" page — audience segments + manual broadcast campaigns via Resend (api/brandon-store.js?resource=email-*)
+    propertiesEnabled: true, // "Properties" page — live BSV listings from the external Neon DB (api/brandon-store.js?resource=properties)
   },
 
   // Brandon's own pipeline (English). STATUS_CONFIG reuses the SW Places colour

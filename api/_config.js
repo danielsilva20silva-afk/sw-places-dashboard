@@ -27,7 +27,14 @@ const CONFIGS = {
   // adsInsights: the "Ads" page — Meta Ads creative performance joined with our
   // lead-quality data (api/brandon-store.js?resource=ads-insights). Reads the Meta
   // token from Supabase app_config; off for every other client.
-  brandon: { dataSource: "composite", sources: ["supabase", "metaLeadsSheet"], followups: true, dedupe: true, templates: true, actions: true, archive: true, classSuggest: true, followupCadence: true, adsInsights: true, notifications: false },
+  // emailsEnabled: the Emails feature (audience segments + manual broadcast
+  // campaigns via Resend + one-click unsubscribe/suppression), served by
+  // api/brandon-store.js (?resource=email-campaigns | email-suppression |
+  // email-send | email-segments | unsubscribe). Off for every other client.
+  // propertiesEnabled: the "Properties" page — live Blue Sky Villas listings from the
+  // external read-only Neon DB (api/brandon-store.js?resource=properties, SELECT-only).
+  // Needs env NEON_LISTINGS_URL; degrades gracefully when unset. Off for other clients.
+  brandon: { dataSource: "composite", sources: ["supabase", "metaLeadsSheet"], followups: true, dedupe: true, templates: true, actions: true, archive: true, classSuggest: true, followupCadence: true, adsInsights: true, emailsEnabled: true, propertiesEnabled: true, notifications: false },
 };
 
 const serverConfig = CONFIGS[CLIENT];

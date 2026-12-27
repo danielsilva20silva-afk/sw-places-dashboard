@@ -298,6 +298,11 @@ const DEFAULTS = {
   cal_title_required: "O título é obrigatório.",
   cal_delete_confirm: "Eliminar este evento do calendário?",
   cal_delete_failed: "Não foi possível eliminar.",
+  // Shown when closing the meeting modal without creating the event. {status} is
+  // replaced with the calendar-trigger status at call time.
+  cal_skip_confirm: "Não criaste o evento no calendário.\n\nMarcar mesmo assim o lead como \"{status}\"?",
+  nav_go_dashboard: "Ir para o Dashboard",
+  err_generic: "erro", // generic fallback when a caught error has no message
   cal_ends_at_prefix: "termina às",  // "termina às 14:30"
   cal_ends_on_prefix: "termina",     // "termina 5 ago, 14:30"
   cal_rem_none: "Sem notificação",
