@@ -142,14 +142,17 @@ const LIST_SEGMENTS = [
 
 export const SEGMENTS = [...LIST_SEGMENTS, ...BUDGET_SEGMENTS, ...AREA_SEGMENTS];
 
-export function findSegment(key) {
-  return SEGMENTS.find((s) => s.key === key) || null;
+// Resolve a segment by key. `custom` is an optional list of user-defined segment
+// objects (from makeCustomSegment) so custom:<id> keys resolve the same way as the
+// built-ins — on BOTH the server (send) and the client (count), keeping them equal.
+export function findSegment(key, custom = []) {
+  return SEGMENTS.find((s) => s.key === key) || (custom || []).find((s) => s.key === key) || null;
 }
 
 // Emailable recipients of one segment (used by the server send path AND the UI
 // count). Suppressed / A / invalid-email leads are already excluded by isEmailable.
-export function recipientsForSegment(leads, suppressed, key) {
-  const seg = findSegment(key);
+export function recipientsForSegment(leads, suppressed, key, custom = []) {
+  const seg = findSegment(key, custom);
   if (!seg) return [];
   const supp = suppressedSet(suppressed);
   return (leads || []).filter((l) => isEmailable(l, supp) && seg.match(l));
@@ -177,5 +180,109 @@ export function computeSegments(leads, suppressed) {
       .sort((a, b) => b.count - a.count)
       .slice(0, 3);
     return { key: seg.key, name: seg.name, group: seg.group, emailable: members.length, breakdown };
+  });
+}
+
+// ── custom (user-defined) segments ───────────────────────────────────────────────
+// A custom segment is a name + a list of conditions combined with AND. Each
+// condition is { field, op, value }. Evaluation is PURE and shared by the server
+// (send path) and the client (live count + cards), so a campaign to a custom
+// segment reaches exactly the leads the UI counted — and suppression + the no-A
+// rule still apply, because the final filter always goes through isEmailable.
+
+// The condition fields, their operators and (for enums) their intrinsic options.
+// `status` has no options here — it's client-configured, so the UI injects the
+// current STATUSES. This is the single source of truth the builder UI renders from.
+export const CLASS_OPTIONS = [
+  { value: "A", label: "A · Hot" },
+  { value: "B", label: "B · Warm" },
+  { value: "C", label: "C · Cold" },
+  { value: "unclassified", label: "Unclassified" },
+];
+export const CONDITION_FIELDS = [
+  { field: "class", label: "Classification", type: "enum", ops: ["is", "is_not"], options: CLASS_OPTIONS },
+  { field: "budget", label: "Budget band", type: "enum", ops: ["is", "is_not"], options: BUDGET_BANDS.map((b) => ({ value: b.key, label: b.label })) },
+  { field: "area", label: "Area", type: "enum", ops: ["is", "is_not"], options: AREA_BANDS.map((a) => ({ value: a.key, label: a.label })) },
+  { field: "status", label: "Status", type: "enum", ops: ["is", "is_not"], options: [] },
+  { field: "daysSince", label: "Days since last contact", type: "number", ops: ["gte", "lte"] },
+  { field: "hasEmail", label: "Has email", type: "bool", ops: ["is"], options: [{ value: true, label: "Yes" }, { value: false, label: "No" }] },
+];
+export const OPERATOR_LABELS = { is: "is", is_not: "is not", gte: "≥", lte: "≤" };
+
+export function fieldDef(field) {
+  return CONDITION_FIELDS.find((f) => f.field === field) || null;
+}
+
+// The lead's value for a condition field, normalised to the same space the options
+// use (class "" → "unclassified"; budget/area → band keys; hasEmail → boolean).
+function fieldValue(field, lead) {
+  switch (field) {
+    case "class": {
+      const c = String(lead?.classification || "").toUpperCase();
+      return c === "A" || c === "B" || c === "C" ? c : "unclassified";
+    }
+    case "budget": return budgetBand(lead);
+    case "area": return areaBand(lead);
+    case "status": return String(lead?.status || "");
+    case "daysSince": return daysSince(lead);
+    case "hasEmail": return hasValidEmail(lead?.email);
+    default: return null;
+  }
+}
+
+export function matchesCondition(lead, cond) {
+  if (!cond || !cond.field) return true;
+  const v = fieldValue(cond.field, lead);
+  switch (cond.op) {
+    case "is": return String(v) === String(cond.value);
+    case "is_not": return String(v) !== String(cond.value);
+    case "gte": return Number(v) >= Number(cond.value);
+    case "lte": return Number(v) <= Number(cond.value);
+    default: return false;
+  }
+}
+
+// AND over all conditions. An empty list matches every lead (so a new, condition-less
+// segment behaves like "all leads with email" once isEmailable is applied).
+export function matchesConditions(lead, conditions) {
+  if (!Array.isArray(conditions) || conditions.length === 0) return true;
+  return conditions.every((c) => matchesCondition(lead, c));
+}
+
+// A stored row { id, name, conditions } → a segment object shaped like the built-ins,
+// so findSegment / recipientsForSegment treat it identically.
+export function makeCustomSegment(row) {
+  const conditions = Array.isArray(row?.conditions) ? row.conditions : [];
+  return {
+    key: `custom:${row?.id}`, id: row?.id, name: row?.name || "Untitled segment",
+    group: "custom", breakdownBy: "budget", conditions,
+    match: (l) => matchesConditions(l, conditions),
+  };
+}
+
+// Live emailable-match count for an in-progress condition list (the modal's counter).
+export function matchCount(leads, suppressed, conditions) {
+  const supp = suppressedSet(suppressed);
+  return (leads || []).filter((l) => isEmailable(l, supp) && matchesConditions(l, conditions)).length;
+}
+
+// Stats for each stored custom segment (count + a budget breakdown), carrying `id`
+// and `conditions` through so the UI can edit them. Mirrors computeSegments' shape.
+export function computeCustomSegments(leads, suppressed, rows) {
+  const supp = suppressedSet(suppressed);
+  const emailable = (leads || []).filter((l) => isEmailable(l, supp));
+  return (rows || []).map((row) => {
+    const conditions = Array.isArray(row?.conditions) ? row.conditions : [];
+    const members = emailable.filter((l) => matchesConditions(l, conditions));
+    const counts = new Map();
+    for (const l of members) {
+      const label = (BUDGET_BANDS.find((b) => b.key === budgetBand(l)) || {}).label || "—";
+      counts.set(label, (counts.get(label) || 0) + 1);
+    }
+    const breakdown = [...counts.entries()]
+      .map(([label, count]) => ({ label, count }))
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 3);
+    return { key: `custom:${row.id}`, id: row.id, name: row.name, group: "custom", conditions, emailable: members.length, breakdown };
   });
 }

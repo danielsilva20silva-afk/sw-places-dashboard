@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   budgetBand, areaBand, isEmailable, computeSegments, recipientsForSegment, findSegment,
+  matchesConditions, matchesCondition, matchCount, makeCustomSegment, computeCustomSegments,
 } from "./emailSegments.js";
 
 // A small fixture mirroring the real lead shape (subscribers + Meta-sheet leads).
@@ -75,4 +76,62 @@ test("recipientsForSegment matches the budget band predicate", () => {
 
 test("findSegment returns null for an unknown key", () => {
   assert.equal(findSegment("nope"), null);
+});
+
+// ── custom (user-defined) segments ──────────────────────────────────────────────
+
+test("matchesCondition handles enum is / is_not", () => {
+  assert.equal(matchesCondition({ classification: "C" }, { field: "class", op: "is", value: "C" }), true);
+  assert.equal(matchesCondition({ classification: "C" }, { field: "class", op: "is_not", value: "C" }), false);
+  // empty classification normalises to "unclassified"
+  assert.equal(matchesCondition({ classification: "" }, { field: "class", op: "is", value: "unclassified" }), true);
+  assert.equal(matchesCondition({ budget: "Under €1M" }, { field: "budget", op: "is", value: "u1" }), true);
+  assert.equal(matchesCondition({ area: "Vale do Lobo" }, { field: "area", op: "is_not", value: "qdl" }), true);
+});
+
+test("matchesCondition handles numeric gte / lte on days since", () => {
+  const stale = { created_at: "2024-01-01" };
+  assert.equal(matchesCondition(stale, { field: "daysSince", op: "gte", value: 60 }), true);
+  assert.equal(matchesCondition(stale, { field: "daysSince", op: "lte", value: 60 }), false);
+});
+
+test("matchesCondition handles the hasEmail boolean", () => {
+  assert.equal(matchesCondition({ email: "a@x.com" }, { field: "hasEmail", op: "is", value: true }), true);
+  assert.equal(matchesCondition({ email: "" }, { field: "hasEmail", op: "is", value: true }), false);
+  assert.equal(matchesCondition({ email: "" }, { field: "hasEmail", op: "is", value: false }), true);
+});
+
+test("matchesConditions ANDs every condition; empty list matches all", () => {
+  const lead = { classification: "C", budget: "€2M – €5M", area: "Vilamoura", email: "c@x.com" };
+  assert.equal(matchesConditions(lead, []), true);
+  assert.equal(matchesConditions(lead, [
+    { field: "class", op: "is", value: "C" },
+    { field: "budget", op: "is", value: "b25_5" },
+  ]), true);
+  assert.equal(matchesConditions(lead, [
+    { field: "class", op: "is", value: "C" },
+    { field: "budget", op: "is", value: "u1" }, // fails → whole AND fails
+  ]), false);
+});
+
+test("matchCount applies suppression and the no-A rule to custom conditions", () => {
+  // Condition "class is C" matches leads 3 and 6 (both emailable); lead 5 is C but has no email.
+  const conds = [{ field: "class", op: "is", value: "C" }];
+  assert.equal(matchCount(leads, [], conds), 2);
+  assert.equal(matchCount(leads, ["3"], conds), 1); // suppress one
+  // "class is A" can never yield an emailable recipient (A leads are excluded).
+  assert.equal(matchCount(leads, [], [{ field: "class", op: "is", value: "A" }]), 0);
+});
+
+test("recipientsForSegment resolves a custom:<id> key via makeCustomSegment", () => {
+  const seg = makeCustomSegment({ id: "x1", name: "Cold Vilamoura", conditions: [
+    { field: "class", op: "is", value: "C" },
+    { field: "area", op: "is", value: "vilamoura" },
+  ] });
+  const recips = recipientsForSegment(leads, [], "custom:x1", [seg]).map((l) => l.id);
+  assert.deepEqual(recips, ["3"]); // lead 3 is C + Vilamoura + emailable
+  // the count equals what computeCustomSegments reports (UI == send)
+  const stats = computeCustomSegments(leads, [], [{ id: "x1", name: "Cold Vilamoura", conditions: seg.conditions }]);
+  assert.equal(stats[0].emailable, recips.length);
+  assert.equal(stats[0].key, "custom:x1");
 });

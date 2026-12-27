@@ -20,7 +20,7 @@ const labelStyle = { fontSize: 10.5, fontWeight: 600, textTransform: "uppercase"
 const emptyProp = () => ({ photo: "", title: "", price: "", location: "", link: "" });
 
 export default function CampaignModal({
-  leads, suppressed, initialSegmentKey, segments,
+  leads, suppressed, initialSegmentKey, segments, customSegments = [],
   onClose, onSent, recipientsForSegment, renderCampaignEmail,
 }) {
   const [segmentKey, setSegmentKey] = useState(initialSegmentKey || "list:all");
@@ -34,8 +34,8 @@ export default function CampaignModal({
   const [note, setNote] = useState(null); // { kind:'ok'|'err', text }
 
   const recipientCount = useMemo(
-    () => recipientsForSegment(leads, suppressed, segmentKey).length,
-    [leads, suppressed, segmentKey, recipientsForSegment]
+    () => recipientsForSegment(leads, suppressed, segmentKey, customSegments).length,
+    [leads, suppressed, segmentKey, recipientsForSegment, customSegments]
   );
   const segName = segments.find((s) => s.key === segmentKey)?.name || segmentKey;
 

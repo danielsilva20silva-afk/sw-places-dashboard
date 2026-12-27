@@ -171,6 +171,7 @@ export async function removeArchived(leadId) {
 const EMAIL_CAMPAIGNS_URL = "/api/brandon-store?resource=email-campaigns";
 const EMAIL_SUPPRESSION_URL = "/api/brandon-store?resource=email-suppression";
 const EMAIL_SEND_URL = "/api/brandon-store?resource=email-send";
+const EMAIL_SEGMENTS_URL = "/api/brandon-store?resource=email-segments";
 
 // GET campaigns → { campaigns:[...], setupNeeded:bool }. Any failure → empty + a
 // soft `unavailable` flag so the UI can show a notice without breaking.
@@ -205,6 +206,40 @@ export async function sendEmailCampaign(payload) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+// ── custom (user-defined) email segments ──
+// GET → array of { id, name, conditions, created_at }. Any failure → [] (the UI
+// still shows the computed built-in segments), matching getEmailSuppression.
+export async function getEmailSegments() {
+  try {
+    const res = await fetch(EMAIL_SEGMENTS_URL);
+    const data = await res.json().catch(() => []);
+    if (!res.ok || !Array.isArray(data)) return [];
+    return data;
+  } catch {
+    return [];
+  }
+}
+
+// POST upsert → the saved row. Throws on a clean backend error (surfaced in the UI).
+export async function saveEmailSegment(payload) {
+  const res = await fetch(EMAIL_SEGMENTS_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+// DELETE one by id. Throws on a clean backend error.
+export async function deleteEmailSegment(id) {
+  const res = await fetch(`${EMAIL_SEGMENTS_URL}&id=${encodeURIComponent(id)}`, { method: "DELETE" });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   return data;

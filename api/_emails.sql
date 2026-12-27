@@ -1,8 +1,9 @@
 -- ════════════════════════════════════════════════════════════════════════════
 -- Brandon Emails (Phase 1) — run ONCE in the Supabase SQL editor (brandon project).
 -- Backs api/brandon-store.js (?resource=email-campaigns | email-suppression |
--- email-send | unsubscribe). Until these tables exist the Emails tab still renders
--- live segment counts; sending + history degrade gracefully with a clear UI notice.
+-- email-send | email-segments | unsubscribe). Until these tables exist the Emails
+-- tab still renders live segment counts; sending, history and custom segments
+-- degrade gracefully with a clear UI notice.
 -- Not loaded at runtime (plain .sql, never a serverless function).
 -- ════════════════════════════════════════════════════════════════════════════
 
@@ -40,5 +41,16 @@ create index if not exists brandon_email_events_lead_idx     on brandon_email_ev
 create table if not exists brandon_email_suppression (
   lead_id    text primary key,
   email      text,
+  created_at timestamptz not null default now()
+);
+
+-- Custom (user-defined) audience segments. `conditions` is a JSON array of
+-- { field, op, value } combined with AND; evaluated server-side by the same pure
+-- adapter the UI uses (api/_adapters/emailSegments.js), so a campaign to a segment
+-- reaches exactly the leads its card counted.
+create table if not exists brandon_email_segments (
+  id         uuid primary key default gen_random_uuid(),
+  name       text not null,
+  conditions jsonb not null default '[]'::jsonb,
   created_at timestamptz not null default now()
 );

@@ -1,9 +1,10 @@
 import { useState, useEffect, useMemo, useCallback } from "react";
 import { GOLD } from "../constants";
 import * as api from "../api";
-import { computeSegments, recipientsForSegment } from "../../api/_adapters/emailSegments";
+import { computeSegments, computeCustomSegments, makeCustomSegment, recipientsForSegment } from "../../api/_adapters/emailSegments";
 import { renderCampaignEmail } from "../../api/_adapters/emailTemplate";
 import CampaignModal from "../components/CampaignModal";
+import SegmentModal from "../components/SegmentModal";
 
 // Brandon-only "Emails" page (Phase 1): audience segments computed from leads, and
 // manual broadcast campaigns sent via Resend with mandatory unsubscribe. Glass style,
@@ -21,7 +22,7 @@ const faint = "var(--text-faint, #AEAEAE)";
 const GROUP_LABELS = { list: "Lists", budget: "By budget", area: "By area" };
 const GROUP_ORDER = ["list", "budget", "area"];
 
-function SegmentCard({ seg, onUse }) {
+function SegmentCard({ seg, onUse, onEdit, onDelete }) {
   return (
     <div style={{ ...card, padding: "16px 18px", display: "flex", flexDirection: "column", gap: 10, minWidth: 0 }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 10 }}>
@@ -38,10 +39,18 @@ function SegmentCard({ seg, onUse }) {
           ))}
         </div>
       )}
-      <button onClick={() => onUse(seg)} disabled={seg.emailable === 0}
-        style={{ marginTop: 2, alignSelf: "flex-start", border: "none", background: "transparent", color: seg.emailable === 0 ? faint : "var(--accent, #8A6D2F)", cursor: seg.emailable === 0 ? "default" : "pointer", fontSize: 12, fontWeight: 600, padding: 0 }}>
-        New campaign →
-      </button>
+      <div style={{ marginTop: 2, display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+        <button onClick={() => onUse(seg)} disabled={seg.emailable === 0}
+          style={{ border: "none", background: "transparent", color: seg.emailable === 0 ? faint : "var(--accent, #8A6D2F)", cursor: seg.emailable === 0 ? "default" : "pointer", fontSize: 12, fontWeight: 600, padding: 0 }}>
+          New campaign →
+        </button>
+        {onEdit && (
+          <button onClick={() => onEdit(seg)} style={{ border: "none", background: "transparent", color: muted, cursor: "pointer", fontSize: 12, fontWeight: 600, padding: 0 }}>Edit</button>
+        )}
+        {onDelete && (
+          <button onClick={() => onDelete(seg)} style={{ border: "none", background: "transparent", color: muted, cursor: "pointer", fontSize: 12, fontWeight: 600, padding: 0, marginLeft: "auto" }}>Delete</button>
+        )}
+      </div>
     </div>
   );
 }
@@ -60,21 +69,25 @@ export default function EmailsTab({ leads = [], suppressedIds }) {
   const [view, setView] = useState("segments");
   const [suppressed, setSuppressed] = useState(() => new Set((suppressedIds || []).map(String)));
   const [campaigns, setCampaigns] = useState([]);
+  const [customRows, setCustomRows] = useState([]); // user-defined segments from the DB
   const [setupNeeded, setSetupNeeded] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
   const [loading, setLoading] = useState(true);
   const [modal, setModal] = useState(null); // { segmentKey } | null
+  const [segModal, setSegModal] = useState(null); // { initial } | null
+  const [deleteTarget, setDeleteTarget] = useState(null); // custom segment pending delete | null
 
   // Keep in sync if the parent refetches suppression.
   useEffect(() => { setSuppressed(new Set((suppressedIds || []).map(String))); }, [suppressedIds]);
 
   const refresh = useCallback(async () => {
     setLoading(true);
-    const [camp, supp] = await Promise.all([api.getEmailCampaigns(), api.getEmailSuppression()]);
+    const [camp, supp, segs] = await Promise.all([api.getEmailCampaigns(), api.getEmailSuppression(), api.getEmailSegments()]);
     setCampaigns(camp.campaigns || []);
     setSetupNeeded(!!camp.setupNeeded);
     setUnavailable(!!camp.unavailable);
     setSuppressed(new Set((supp || []).map(String)));
+    setCustomRows(Array.isArray(segs) ? segs : []);
     setLoading(false);
   }, []);
 
@@ -87,7 +100,23 @@ export default function EmailsTab({ leads = [], suppressedIds }) {
     return g;
   }, [segments]);
 
+  // Custom segments: stat cards (with id + conditions for editing) and segment objects
+  // (for resolving their recipient counts in the campaign modal, the same way the
+  // server resolves them on send). The campaign dropdown lists built-ins + custom.
+  const customSegments = useMemo(() => computeCustomSegments(leads, suppressed, customRows), [leads, suppressed, customRows]);
+  const customSegObjs = useMemo(() => customRows.map(makeCustomSegment), [customRows]);
+  const allSegments = useMemo(() => [...segments, ...customSegments], [segments, customSegments]);
+
   const openModal = (seg) => setModal({ segmentKey: seg?.key || "list:all" });
+
+  const onSegmentSaved = () => { setSegModal(null); refresh(); };
+  const confirmDelete = async () => {
+    const t = deleteTarget;
+    setDeleteTarget(null);
+    if (!t) return;
+    try { await api.deleteEmailSegment(t.id); } catch { /* best-effort; refresh reflects truth */ }
+    refresh();
+  };
 
   const onSent = () => {
     setModal(null);
@@ -113,6 +142,9 @@ export default function EmailsTab({ leads = [], suppressedIds }) {
               }}>{label}</button>
             ))}
           </div>
+          {view === "segments" && (
+            <button onClick={() => setSegModal({ initial: null })} style={{ border: "1px solid var(--border, #E0DCD2)", background: "var(--surface-2, #fff)", color: "var(--text, #111)", cursor: "pointer", borderRadius: 10, padding: "8px 15px", fontSize: 13, fontWeight: 650 }}>+ New segment</button>
+          )}
           <button onClick={() => openModal(null)} style={{ border: "none", background: GOLD, color: "#1a1505", cursor: "pointer", borderRadius: 10, padding: "8px 15px", fontSize: 13, fontWeight: 700 }}>+ New campaign</button>
         </div>
       </div>
@@ -138,6 +170,25 @@ export default function EmailsTab({ leads = [], suppressedIds }) {
               </div>
             </div>
           ))}
+
+          {/* Custom (user-defined) segments */}
+          <div>
+            <p style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.6px", color: faint, margin: "0 0 10px" }}>Custom</p>
+            {customSegments.length === 0 ? (
+              <div style={{ ...card, padding: "18px 20px", display: "flex", flexWrap: "wrap", gap: 12, alignItems: "center", justifyContent: "space-between" }}>
+                <span style={{ fontSize: 13, color: muted }}>Build your own audience from lead conditions — class, budget, area, status, recency.</span>
+                <button onClick={() => setSegModal({ initial: null })} style={{ border: "none", background: "transparent", color: "var(--accent, #8A6D2F)", cursor: "pointer", fontSize: 13, fontWeight: 650, padding: 0 }}>+ New segment</button>
+              </div>
+            ) : (
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(190px, 1fr))", gap: 12 }}>
+                {customSegments.map((seg) => (
+                  <SegmentCard key={seg.key} seg={seg} onUse={openModal}
+                    onEdit={(s) => setSegModal({ initial: { id: s.id, name: s.name, conditions: s.conditions } })}
+                    onDelete={(s) => setDeleteTarget(s)} />
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       )}
 
@@ -173,16 +224,53 @@ export default function EmailsTab({ leads = [], suppressedIds }) {
           leads={leads}
           suppressed={suppressed}
           initialSegmentKey={modal.segmentKey}
-          segments={segments}
+          segments={allSegments}
+          customSegments={customSegObjs}
           onClose={() => setModal(null)}
           onSent={onSent}
           recipientsForSegment={recipientsForSegment}
           renderCampaignEmail={renderCampaignEmail}
         />
       )}
+
+      {segModal && (
+        <SegmentModal
+          leads={leads}
+          suppressed={suppressed}
+          initial={segModal.initial}
+          onClose={() => setSegModal(null)}
+          onSaved={onSegmentSaved}
+        />
+      )}
+
+      {deleteTarget && (
+        <div onClick={() => setDeleteTarget(null)} style={confirmOverlay}>
+          <div onClick={(e) => e.stopPropagation()} style={confirmSheet}>
+            <h3 style={{ fontSize: 16, fontWeight: 700, color: "var(--text, #111)", margin: "0 0 8px" }}>Delete segment?</h3>
+            <p style={{ fontSize: 13.5, color: muted, lineHeight: 1.6, margin: "0 0 18px" }}>
+              “{deleteTarget.name}” will be removed. Past campaigns that used it keep their history; this only removes the saved segment.
+            </p>
+            <div style={{ display: "flex", gap: 10, justifyContent: "flex-end" }}>
+              <button onClick={() => setDeleteTarget(null)} style={{ border: "1px solid var(--border, #E0DCD2)", background: "var(--surface-2, #fff)", color: "var(--text-muted, #555)", cursor: "pointer", borderRadius: 10, padding: "9px 16px", fontSize: 13, fontWeight: 650 }}>Cancel</button>
+              <button onClick={confirmDelete} style={{ border: "none", background: "var(--danger, #B91C1C)", color: "#fff", cursor: "pointer", borderRadius: 10, padding: "9px 16px", fontSize: 13, fontWeight: 650 }}>Delete</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
+
+// Delete-confirm scrim + surface — same foreground treatment as the modals.
+const confirmOverlay = {
+  position: "fixed", inset: 0, zIndex: 320, background: "var(--overlay, rgba(10,8,6,0.55))",
+  backdropFilter: "blur(6px)", WebkitBackdropFilter: "blur(6px)",
+  display: "flex", alignItems: "center", justifyContent: "center", padding: 16,
+};
+const confirmSheet = {
+  background: "var(--pop-bg, #fff)", border: "1px solid var(--border, #E6E2DA)", borderRadius: 18,
+  boxShadow: "var(--shadow-pop, 0 24px 80px rgba(0,0,0,0.28))", width: "min(400px, 100%)", padding: 24,
+};
 
 function fmtDate(iso) {
   if (!iso) return "—";

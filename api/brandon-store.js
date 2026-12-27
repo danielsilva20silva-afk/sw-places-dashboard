@@ -3,7 +3,7 @@ import { getContext } from "./_adapters/supabase.js";
 import { getSheetsContext } from "./_adapters/googleAuth.js";
 import dataAdapter from "./_adapters/index.js";
 import { assembleAdsInsights, metaDatePreset } from "./_adapters/adsInsights.js";
-import { recipientsForSegment, findSegment } from "./_adapters/emailSegments.js";
+import { recipientsForSegment, findSegment, makeCustomSegment } from "./_adapters/emailSegments.js";
 import { renderCampaignEmail } from "./_adapters/emailTemplate.js";
 import { verifyUnsub, unsubUrl } from "./_emailTokens.js";
 
@@ -1218,7 +1218,9 @@ const LEADS_TABLE = process.env.SUPABASE_LEADS_TABLE || "subscribers";
 const CAMPAIGNS_TABLE = "brandon_email_campaigns";
 const EVENTS_TABLE = "brandon_email_events";
 const SUPPRESSION_TABLE = "brandon_email_suppression";
+const SEGMENTS_TABLE = "brandon_email_segments";
 const CAMPAIGN_COLS = "id, subject, segment_key, segment_name, intro, properties, status, recipient_count, sent_count, created_at, sent_at";
+const SEGMENT_COLS = "id, name, conditions, created_at";
 
 // A Postgres "relation does not exist" (42P01) means the setup SQL hasn't been run.
 function isMissingTable(error) {
@@ -1276,6 +1278,71 @@ async function handleEmailSuppression(req, res, supabase) {
   return res.status(200).json(data || []);
 }
 
+// ── custom (user-defined) segments ──
+// Keep only well-formed conditions: a non-empty string field + op, and a value
+// (the pure matcher already treats an unknown field as "no match", so this is a
+// light structural guard, not a whitelist). Caps the list to avoid absurd payloads.
+function sanitizeConditions(input) {
+  if (!Array.isArray(input)) return [];
+  return input
+    .filter((c) => c && typeof c.field === "string" && c.field && typeof c.op === "string" && c.op && c.value !== undefined && c.value !== null)
+    .map((c) => ({ field: c.field, op: c.op, value: c.value }))
+    .slice(0, 20);
+}
+
+// Load every stored custom segment as a segment object (for the send path to resolve
+// a custom:<id> key). Missing table → [] so sends to built-in segments still work.
+async function loadCustomSegments(supabase) {
+  const { data, error } = await supabase.from(SEGMENTS_TABLE).select(SEGMENT_COLS);
+  if (error) {
+    if (isMissingTable(error)) return [];
+    throw new Error(error.message);
+  }
+  return (data || []).map((row) => makeCustomSegment(row));
+}
+
+// GET → array of { id, name, conditions, created_at }. POST { id?, name, conditions }
+// upserts (insert when no id, update when id) and returns the row. DELETE ?id= removes
+// one. Missing table degrades: GET → [], write → 503 setupNeeded (same as send).
+async function handleEmailSegments(req, res, supabase) {
+  if (req.method === "GET") {
+    const { data, error } = await supabase.from(SEGMENTS_TABLE).select(SEGMENT_COLS).order("created_at", { ascending: true });
+    if (error) {
+      if (isMissingTable(error)) return res.status(200).json([]);
+      throw new Error(error.message);
+    }
+    return res.status(200).json(data || []);
+  }
+
+  if (req.method === "POST") {
+    const b = req.body ?? {};
+    const name = s(b.name).trim();
+    if (!name) return res.status(400).json({ error: "Segment name is required." });
+    const conditions = sanitizeConditions(b.conditions);
+    const id = s(b.id).trim();
+
+    const row = id
+      ? await supabase.from(SEGMENTS_TABLE).update({ name, conditions }).eq("id", id).select(SEGMENT_COLS).maybeSingle()
+      : await supabase.from(SEGMENTS_TABLE).insert({ name, conditions }).select(SEGMENT_COLS).maybeSingle();
+    if (row.error) {
+      if (isMissingTable(row.error)) return res.status(503).json({ error: "Email tables aren't set up yet. Run the setup SQL (see the Emails setup guide), then try again.", setupNeeded: true });
+      throw new Error(row.error.message);
+    }
+    return res.status(200).json(row.data || { id, name, conditions });
+  }
+
+  if (req.method === "DELETE") {
+    const id = s(req.query?.id || (req.body ?? {}).id).trim();
+    if (!id) return res.status(400).json({ error: "Missing segment id." });
+    const { error } = await supabase.from(SEGMENTS_TABLE).delete().eq("id", id);
+    if (error && !isMissingTable(error)) throw new Error(error.message);
+    return res.status(200).json({ ok: true });
+  }
+
+  res.setHeader("Allow", "GET, POST, DELETE");
+  return res.status(405).json({ error: "Method not allowed" });
+}
+
 // ── campaigns (history) ──
 // GET → { campaigns, setupNeeded }. setupNeeded true when the tables aren't created
 // yet, so the UI can show a one-time setup banner while still rendering segments.
@@ -1310,7 +1377,13 @@ async function handleEmailSend(req, res, supabase) {
   const properties = Array.isArray(b.properties) ? b.properties : [];
   const segmentKey = s(b.segmentKey).trim();
   if (!subject) return res.status(400).json({ error: "Subject is required." });
-  if (!isTest && !findSegment(segmentKey)) return res.status(400).json({ error: "Pick a valid segment." });
+
+  // Custom segments live in the DB — load the referenced ones so a custom:<id> key
+  // resolves exactly like a built-in does, for validation, recipient resolution AND
+  // the recorded campaign name. (Only when needed; built-in sends skip the query.)
+  let customSegs = [];
+  if (!isTest && segmentKey.startsWith("custom:")) customSegs = await loadCustomSegments(supabase);
+  if (!isTest && !findSegment(segmentKey, customSegs)) return res.status(400).json({ error: "Pick a valid segment." });
 
   // Confirm the tables exist up front (any one query is enough) so a send never
   // half-completes against a missing schema.
@@ -1338,7 +1411,7 @@ async function handleEmailSend(req, res, supabase) {
     if (suppRes.error && !isMissingTable(suppRes.error)) throw new Error(suppRes.error.message);
     allLeads = leads;
     const suppressed = new Set((suppRes.data || []).map((r) => String(r.lead_id)));
-    recipients = recipientsForSegment(leads, suppressed, segmentKey).map((l) => ({ id: l.id, email: l.email }));
+    recipients = recipientsForSegment(leads, suppressed, segmentKey, customSegs).map((l) => ({ id: l.id, email: l.email }));
     if (recipients.length === 0) return res.status(400).json({ error: "This segment has no emailable recipients." });
   }
 
@@ -1389,7 +1462,7 @@ async function handleEmailSend(req, res, supabase) {
   }
 
   // Record the campaign, its per-lead events, and a note on each sent lead.
-  const seg = findSegment(segmentKey);
+  const seg = findSegment(segmentKey, customSegs);
   let campaignId = null;
   try {
     const { data: camp, error: campErr } = await supabase.from(CAMPAIGNS_TABLE).insert({
@@ -1532,12 +1605,12 @@ export default async function handler(req, res) {
     return res.status(403).json({ error: "Indisponível para este cliente." });
   }
   // Emails feature (segments / campaigns / suppression) — brandon-only.
-  if ((resource === "email-campaigns" || resource === "email-suppression" || resource === "email-send") && !serverConfig.emailsEnabled) {
+  if ((resource === "email-campaigns" || resource === "email-suppression" || resource === "email-send" || resource === "email-segments") && !serverConfig.emailsEnabled) {
     return res.status(403).json({ error: "Emails aren't available for this client." });
   }
-  const KNOWN = ["links", "templates", "greetings", "actions", "archive", "ads-insights", "meta-pull", "email-campaigns", "email-suppression", "email-send"];
+  const KNOWN = ["links", "templates", "greetings", "actions", "archive", "ads-insights", "meta-pull", "email-campaigns", "email-suppression", "email-send", "email-segments"];
   if (!KNOWN.includes(resource)) {
-    return res.status(400).json({ error: "resource inválido (usa 'links', 'templates', 'greetings', 'actions', 'archive', 'ads-insights', 'meta-pull', 'email-campaigns', 'email-suppression', 'email-send' ou 'unsubscribe')." });
+    return res.status(400).json({ error: "resource inválido (usa 'links', 'templates', 'greetings', 'actions', 'archive', 'ads-insights', 'meta-pull', 'email-campaigns', 'email-suppression', 'email-send', 'email-segments' ou 'unsubscribe')." });
   }
 
   // Supabase configured? (missing env → friendly, never a crash)
@@ -1556,6 +1629,7 @@ export default async function handler(req, res) {
     if (resource === "email-campaigns") return await handleEmailCampaigns(req, res, ctx.supabase);
     if (resource === "email-suppression") return await handleEmailSuppression(req, res, ctx.supabase);
     if (resource === "email-send") return await handleEmailSend(req, res, ctx.supabase);
+    if (resource === "email-segments") return await handleEmailSegments(req, res, ctx.supabase);
     return await handleTemplates(req, res, ctx.supabase);
   } catch (err) {
     if (err?.expose) return res.status(err.status).json({ error: err.message });
