@@ -26,8 +26,8 @@ function buildDueAt(date, time) {
   return isNaN(d.getTime()) ? "" : d.toISOString();
 }
 
-const label = { fontSize: 10, color: "#888", textTransform: "uppercase", letterSpacing: "0.5px", margin: "0 0 8px" };
-const input = { width: "100%", boxSizing: "border-box", border: "1px solid #E5E5E5", borderRadius: 10, padding: "9px 12px", fontSize: 13, color: "#111", background: "white", outline: "none", fontFamily: "inherit" };
+const label = { fontSize: 10, color: "var(--text-muted, #888)", textTransform: "uppercase", letterSpacing: "0.5px", margin: "0 0 8px" };
+const input = { width: "100%", boxSizing: "border-box", border: "1px solid var(--border, #E5E5E5)", borderRadius: 10, padding: "9px 12px", fontSize: 13, color: "var(--text, #111)", background: "var(--surface-2, white)", outline: "none", fontFamily: "inherit" };
 const linkBtn = { background: "none", border: "none", padding: 0, cursor: "pointer", fontSize: 12, fontWeight: 600 };
 
 function ActionForm({ initial, onSubmit, onCancel, submitLabel }) {
@@ -50,19 +50,19 @@ function ActionForm({ initial, onSubmit, onCancel, submitLabel }) {
   };
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 8, background: "#FAFAF9", border: "1px solid #F0F0F0", borderRadius: 10, padding: 12 }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: 8, background: "var(--surface-2, #FAFAF9)", border: "1px solid var(--border-soft, #F0F0F0)", borderRadius: 10, padding: 12 }}>
       <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder={t("na_title_ph")} autoFocus style={input} />
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
         <input type="date" value={date} onChange={(e) => setDate(e.target.value)} aria-label={t("na_field_date")} style={input} />
         <input type="time" value={time} onChange={(e) => setTime(e.target.value)} aria-label={t("na_field_time")} style={input} />
       </div>
       <textarea value={description} onChange={(e) => setDescription(e.target.value)} placeholder={t("na_field_desc")} rows={2} style={{ ...input, resize: "vertical" }} />
-      {err && <p style={{ fontSize: 11, color: "#BE123C", margin: 0 }}>{err}</p>}
+      {err && <p style={{ fontSize: 11, color: "var(--danger, #BE123C)", margin: 0 }}>{err}</p>}
       <div style={{ display: "flex", gap: 8 }}>
-        <button type="button" onClick={submit} disabled={busy || !title.trim()} style={{ background: "#111", color: "white", border: "none", borderRadius: 9, padding: "8px 14px", fontSize: 13, fontWeight: 600, cursor: busy || !title.trim() ? "not-allowed" : "pointer", opacity: busy || !title.trim() ? 0.5 : 1 }}>
+        <button type="button" onClick={submit} disabled={busy || !title.trim()} style={{ background: "var(--btn-primary-bg, #111)", color: "var(--btn-primary-text, white)", border: "none", borderRadius: 9, padding: "8px 14px", fontSize: 13, fontWeight: 600, cursor: busy || !title.trim() ? "not-allowed" : "pointer", opacity: busy || !title.trim() ? 0.5 : 1 }}>
           {busy ? t("na_creating") : submitLabel}
         </button>
-        <button type="button" onClick={onCancel} style={{ ...linkBtn, color: "#888", padding: "8px 6px" }}>{t("na_cancel")}</button>
+        <button type="button" onClick={onCancel} style={{ ...linkBtn, color: "var(--text-muted, #888)", padding: "8px 6px" }}>{t("na_cancel")}</button>
       </div>
     </div>
   );
@@ -87,16 +87,16 @@ function ActionRow({ action, onComplete, onEdit, onDelete }) {
   }
 
   return (
-    <div style={{ display: "flex", alignItems: "flex-start", gap: 10, background: "#FAFAF9", border: "1px solid #F0F0F0", borderRadius: 10, padding: "10px 12px" }}>
-      <input type="checkbox" checked={false} onChange={() => onComplete(action)} title={t("na_complete")} aria-label={t("na_complete")} style={{ marginTop: 2, width: 16, height: 16, cursor: "pointer", accentColor: "#16A34A", flexShrink: 0 }} />
+    <div style={{ display: "flex", alignItems: "flex-start", gap: 10, background: "var(--surface-2, #FAFAF9)", border: "1px solid var(--border-soft, #F0F0F0)", borderRadius: 10, padding: "10px 12px" }}>
+      <input type="checkbox" checked={false} onChange={() => onComplete(action)} title={t("na_complete")} aria-label={t("na_complete")} style={{ marginTop: 2, width: 16, height: 16, cursor: "pointer", accentColor: "var(--ok, #16A34A)", flexShrink: 0 }} />
       <div style={{ flex: 1, minWidth: 0 }}>
-        <p style={{ fontSize: 13, fontWeight: 600, color: "#111", margin: 0, wordBreak: "break-word" }}>{action.title}</p>
+        <p style={{ fontSize: 13, fontWeight: 600, color: "var(--text, #111)", margin: 0, wordBreak: "break-word" }}>{action.title}</p>
         <div style={{ marginTop: 2 }}><DueBadge dueISO={action.due_at} /></div>
-        {action.description && <p style={{ fontSize: 12, color: "#888", margin: "4px 0 0", whiteSpace: "pre-wrap" }}>{action.description}</p>}
+        {action.description && <p style={{ fontSize: 12, color: "var(--text-muted, #888)", margin: "4px 0 0", whiteSpace: "pre-wrap" }}>{action.description}</p>}
       </div>
       <span style={{ display: "flex", gap: 10, flexShrink: 0 }}>
-        <button type="button" title={t("na_edit")} aria-label={t("na_edit")} onClick={() => setEditing(true)} style={{ ...linkBtn, color: "#8A6D2F" }}>✏️</button>
-        <button type="button" title={t("na_delete")} aria-label={t("na_delete")} onClick={() => onDelete(action.id)} style={{ ...linkBtn, color: "#DC2626" }}>🗑</button>
+        <button type="button" title={t("na_edit")} aria-label={t("na_edit")} onClick={() => setEditing(true)} style={{ ...linkBtn, color: "var(--accent, #8A6D2F)" }}>✏️</button>
+        <button type="button" title={t("na_delete")} aria-label={t("na_delete")} onClick={() => onDelete(action.id)} style={{ ...linkBtn, color: "var(--danger, #DC2626)" }}>🗑</button>
       </span>
     </div>
   );
@@ -114,11 +114,11 @@ function ContactLogRow({ action, onDelete }) {
     if (!isNaN(d.getTime())) stamp = d.toLocaleDateString(t("date_locale"), { day: "numeric", month: "short" });
   }
   return (
-    <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "7px 10px", background: "#FAFAF9", border: "1px solid #F0F0F0", borderRadius: 9 }}>
-      <span style={{ color: "#16A34A", fontSize: 12, flexShrink: 0 }}>✓</span>
-      <span style={{ flex: 1, minWidth: 0, fontSize: 12, color: "#555", wordBreak: "break-word" }}>{status}</span>
-      {stamp && <span style={{ fontSize: 11, color: "#AAA", flexShrink: 0 }}>{stamp}</span>}
-      <button type="button" title={t("na_delete")} aria-label={t("na_delete")} onClick={() => onDelete(action.id)} style={{ ...linkBtn, color: "#DC2626", flexShrink: 0 }}>🗑</button>
+    <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "7px 10px", background: "var(--surface-2, #FAFAF9)", border: "1px solid var(--border-soft, #F0F0F0)", borderRadius: 9 }}>
+      <span style={{ color: "var(--ok, #16A34A)", fontSize: 12, flexShrink: 0 }}>✓</span>
+      <span style={{ flex: 1, minWidth: 0, fontSize: 12, color: "var(--text-muted, #555)", wordBreak: "break-word" }}>{status}</span>
+      {stamp && <span style={{ fontSize: 11, color: "var(--text-faint, #AAA)", flexShrink: 0 }}>{stamp}</span>}
+      <button type="button" title={t("na_delete")} aria-label={t("na_delete")} onClick={() => onDelete(action.id)} style={{ ...linkBtn, color: "var(--danger, #DC2626)", flexShrink: 0 }}>🗑</button>
     </div>
   );
 }
@@ -151,10 +151,10 @@ export default function NextActions({ actions, contactLog, onCreate, onComplete,
           }}
         />
       ) : pending.length > 0 ? (
-        <button type="button" onClick={() => setAdding(true)} style={{ ...linkBtn, color: "#8A6D2F", fontSize: 13 }}>{t("na_add")}</button>
+        <button type="button" onClick={() => setAdding(true)} style={{ ...linkBtn, color: "var(--accent, #8A6D2F)", fontSize: 13 }}>{t("na_add")}</button>
       ) : (
         // Subtle nudge when the lead has no pending action.
-        <button type="button" onClick={() => setAdding(true)} style={{ width: "100%", textAlign: "left", background: "#FFFBEB", border: "1px dashed #FDE68A", borderRadius: 10, padding: "11px 14px", fontSize: 13, color: "#92400E", cursor: "pointer" }}>
+        <button type="button" onClick={() => setAdding(true)} style={{ width: "100%", textAlign: "left", background: "var(--warn-bg, #FFFBEB)", border: "1px dashed var(--warn-border, #FDE68A)", borderRadius: 10, padding: "11px 14px", fontSize: 13, color: "var(--warn, #92400E)", cursor: "pointer" }}>
           {t("na_none")}
         </button>
       )}

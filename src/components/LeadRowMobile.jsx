@@ -22,14 +22,14 @@ export default function LeadRowMobile({ lead, onOpen, onStatusChange, showNotesI
     <div
       onClick={() => onOpen(lead)}
       style={{ padding: "12px 16px", cursor: "pointer", ...style }}
-      onMouseEnter={(e) => (e.currentTarget.style.background = "#FAFAFA")}
+      onMouseEnter={(e) => (e.currentTarget.style.background = "var(--surface-hover, #FAFAFA)")}
       onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
     >
       {/* Line 1: avatar + name/badge + status pill */}
       <div style={{ display: "flex", alignItems: "center", gap: GAP }}>
         <Avatar name={lead.name} size={AV} />
         <div style={{ flex: 1, minWidth: 0, display: "flex", alignItems: "center", gap: 6 }}>
-          <span style={{ fontSize: 14, fontWeight: 600, color: "#111", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 }}>{lead.name}</span>
+          <span style={{ fontSize: 14, fontWeight: 600, color: "var(--text, #111)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 }}>{lead.name}</span>
           <ClassificationBadge value={lead.classification} suggested={suggested} />
           {showNotesIcon && cleanField(lead.notes) && (
             <span title={cleanField(lead.notes)} style={{ fontSize: 11, color: GOLD, flexShrink: 0 }}>📝</span>
@@ -55,7 +55,7 @@ export default function LeadRowMobile({ lead, onOpen, onStatusChange, showNotesI
       {nextAction && (
         <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 6, paddingLeft: AV + GAP, minWidth: 0 }}>
           <span aria-hidden="true" style={{ fontSize: 11, flexShrink: 0 }}>⏰</span>
-          <span style={{ fontSize: 12, fontWeight: 600, color: "#444", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: 0, flex: 1 }} title={nextAction.title}>{nextAction.title}</span>
+          <span style={{ fontSize: 12, fontWeight: 600, color: "var(--text-muted, #444)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: 0, flex: 1 }} title={nextAction.title}>{nextAction.title}</span>
           <DueBadge dueISO={nextAction.due_at} size={11} />
         </div>
       )}

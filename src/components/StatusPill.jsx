@@ -1,4 +1,5 @@
 import { STATUS_CONFIG } from "../constants";
+import { solidChipStyle } from "../themeColors";
 
 // `compact` (mobile): the pill may shrink and its label truncates with an
 // ellipsis instead of pushing the row wide. Default/`small` are unchanged.
@@ -9,7 +10,7 @@ export default function StatusPill({ status, small, compact }) {
       display: "inline-flex", alignItems: "center", gap: 5,
       padding: small ? "2px 8px" : "4px 10px", borderRadius: 20,
       fontSize: small ? 11 : 12, fontWeight: 600,
-      background: c.bg, color: c.text, border: `1px solid ${c.border}`, whiteSpace: "nowrap",
+      ...solidChipStyle(c), whiteSpace: "nowrap",
       ...(compact ? { maxWidth: "100%", minWidth: 0 } : null),
     }}>
       <span style={{ width: 6, height: 6, borderRadius: "50%", background: c.dot, flexShrink: 0 }} />

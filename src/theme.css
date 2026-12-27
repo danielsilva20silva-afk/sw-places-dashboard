@@ -1,0 +1,203 @@
+/* ───────────────────────────────────────────────────────────────────────────
+   Brandon glass theme tokens — TWO themes from one token system.
+
+   HOW THIS KEEPS SWPLACES PIXEL-IDENTICAL
+   The app styles everything with inline-style objects that hold literal hex
+   colours. The redesign converts the brandon-visible literals to
+   `var(--token, <original-literal>)`. swplaces never sets `data-theme`, so NONE
+   of the variables below are defined there — every converted style resolves to
+   its original-literal fallback and renders exactly as before.
+
+   Brandon sets data-theme to one of two full token sets (main.jsx, default dark,
+   toggled at runtime, persisted per device):
+     • brandon-dark  — soft warm charcoal base, large olive/amber glows, puffy
+       translucent cards (strong backdrop-blur on the floating glass surfaces).
+     • brandon-light — near-white base with soft colour glows, white frosted
+       cards, dark text — same geometry/blur/radii as dark.
+
+   Perf: most cards/rows are semi-transparent SOLIDS over the canvas (they read as
+   glass against the glow). backdrop-blur is reserved for the `.b-glass` floating
+   layers (KPI tiles, chart cards, pipeline columns, header, modal) — never on the
+   many scrolling rows. Mobile reduces radius + blur.
+   ─────────────────────────────────────────────────────────────────────────── */
+
+/* ═══ DARK (default) ═══════════════════════════════════════════════════════ */
+:root[data-theme="brandon-dark"] {
+  color-scheme: dark;
+
+  /* Canvas — soft warm charcoal (not near-black) with large colourful glows:
+     olive/lime bleeding from the top-left, warm amber from the right. */
+  --app-bg: #14140F;
+  --app-bg-image:
+    radial-gradient(1200px 760px at 6% -6%, rgba(156,183,61,0.22), transparent 56%),
+    radial-gradient(1050px 820px at 102% 22%, rgba(231,150,72,0.17), transparent 55%),
+    radial-gradient(900px 640px at 58% 116%, rgba(120,150,70,0.10), transparent 60%);
+
+  /* Header / top chrome (floating glass pill, blurred) */
+  --header-bg: rgba(22,21,16,0.72);
+  --header-border: rgba(255,255,255,0.08);
+  --header-blur: saturate(150%) blur(18px);
+  --nav-text: #F4F1E9;
+  --nav-text-dim: rgba(255,255,255,0.46);
+  --nav-active-bg: rgba(255,255,255,0.13);
+  --nav-hover-bg: rgba(255,255,255,0.10);
+  --nav-chip-bg: rgba(255,255,255,0.08);
+  --nav-chip-text: rgba(255,255,255,0.72);
+  --nav-radius: 999px;   /* pill-shaped nav tabs */
+
+  /* Surfaces — puffy glass cards/rows (semi-transparent solids; blur via .b-glass) */
+  --surface: rgba(255,255,255,0.05);
+  --surface-2: rgba(255,255,255,0.08);
+  --surface-3: rgba(255,255,255,0.12);
+  --surface-hover: rgba(255,255,255,0.07);
+  --surface-inset: rgba(0,0,0,0.22);
+  --surface-solid: #16151270;
+  --glass-highlight: rgba(255,255,255,0.10);
+
+  /* Floating layers (popovers, drawer, modals) */
+  --pop-bg: #1C1A15;
+  --overlay: rgba(6,5,4,0.60);
+
+  /* Borders / hairlines */
+  --border: rgba(255,255,255,0.10);
+  --border-soft: rgba(255,255,255,0.06);
+  --border-strong: rgba(255,255,255,0.16);
+
+  /* Text */
+  --text: #F3EFE7;
+  --text-strong: #FFFFFF;
+  --text-muted: #ABA598;
+  --text-faint: #7A746A;
+  --text-ghost: #58544C;
+
+  /* Accent — Brandon gold (brand/CTA) */
+  --accent: #C9A96E;
+  --accent-strong: #DCC08A;
+  --accent-contrast: #1B1407;
+  --accent-tint: rgba(201,169,110,0.15);
+  --accent-tint-strong: rgba(201,169,110,0.24);
+  --btn-primary-bg: var(--accent);
+  --btn-primary-text: var(--accent-contrast);
+
+  /* Shadows / radii — soft + wide */
+  --shadow-card: 0 20px 52px rgba(0,0,0,0.40);
+  --shadow-pop: 0 28px 70px rgba(0,0,0,0.62), 0 0 0 1px rgba(255,255,255,0.06);
+  --shadow-sm: 0 2px 12px rgba(0,0,0,0.34);
+  --radius-card: 22px;
+
+  /* Semantic — multi-accent (lime/cyan/amber), STABLE meaning, dark-adapted.
+     positive = lime, info = cyan, warn/due = amber, danger = red/rose. */
+  --ok: #8BE06A;      --ok-bg: rgba(132,224,106,0.16);   --ok-border: rgba(132,224,106,0.32);
+  --warn: #F4B64C;    --warn-bg: rgba(245,170,60,0.16);   --warn-border: rgba(245,170,60,0.32);
+  --info: #4FD2E0;    --info-bg: rgba(79,210,224,0.15);   --info-border: rgba(79,210,224,0.32);
+  --danger: #FF7382;  --danger-bg: rgba(244,63,94,0.16);  --danger-border: rgba(244,63,94,0.34);
+  --violet: #B79BFF;  --violet-bg: rgba(139,92,246,0.17); --violet-border: rgba(139,92,246,0.34);
+  --teal: #5FD6C6;    --teal-bg: rgba(20,184,166,0.16);   --teal-border: rgba(20,184,166,0.32);
+}
+
+/* ═══ LIGHT ════════════════════════════════════════════════════════════════ */
+:root[data-theme="brandon-light"] {
+  color-scheme: light;
+
+  /* Canvas — near-white with soft colour glows (cool blue top-left, warm right). */
+  --app-bg: #EBEEF5;
+  --app-bg-image:
+    radial-gradient(1200px 760px at 6% -8%, rgba(104,132,255,0.20), transparent 56%),
+    radial-gradient(1050px 820px at 103% 18%, rgba(255,168,120,0.17), transparent 55%),
+    radial-gradient(900px 680px at 60% 118%, rgba(120,205,170,0.14), transparent 60%);
+
+  /* Header — light frosted pill */
+  --header-bg: rgba(255,255,255,0.68);
+  --header-border: rgba(22,32,54,0.08);
+  --header-blur: saturate(150%) blur(18px);
+  --nav-text: #1A2334;
+  --nav-text-dim: rgba(26,35,52,0.46);
+  --nav-active-bg: rgba(22,32,54,0.08);
+  --nav-hover-bg: rgba(22,32,54,0.05);
+  --nav-chip-bg: rgba(22,32,54,0.06);
+  --nav-chip-text: rgba(26,35,52,0.70);
+  --nav-radius: 999px;   /* pill-shaped nav tabs */
+
+  /* Surfaces — white frosted glass */
+  --surface: rgba(255,255,255,0.58);
+  --surface-2: rgba(255,255,255,0.72);
+  --surface-3: rgba(255,255,255,0.88);
+  --surface-hover: rgba(255,255,255,0.80);
+  --surface-inset: rgba(22,32,54,0.05);
+  --surface-solid: rgba(255,255,255,0.92);
+  --glass-highlight: rgba(255,255,255,0.75);
+
+  /* Floating layers */
+  --pop-bg: #FFFFFF;
+  --overlay: rgba(22,32,54,0.26);
+
+  /* Borders */
+  --border: rgba(22,32,54,0.10);
+  --border-soft: rgba(22,32,54,0.06);
+  --border-strong: rgba(22,32,54,0.16);
+
+  /* Text */
+  --text: #1B2334;
+  --text-strong: #0B1220;
+  --text-muted: #5A6678;
+  --text-faint: #8A94A6;
+  --text-ghost: #B4BCCA;
+
+  /* Accent — gold kept for brand continuity (AA on white) */
+  --accent: #A67C33;
+  --accent-strong: #8A6526;
+  --accent-contrast: #FFFFFF;
+  --accent-tint: rgba(166,124,51,0.12);
+  --accent-tint-strong: rgba(166,124,51,0.20);
+  --btn-primary-bg: var(--accent);
+  --btn-primary-text: var(--accent-contrast);
+
+  /* Shadows / radii — soft light shadows, same geometry as dark */
+  --shadow-card: 0 18px 46px rgba(30,41,70,0.12);
+  --shadow-pop: 0 26px 70px rgba(30,41,70,0.22), 0 0 0 1px rgba(22,32,54,0.05);
+  --shadow-sm: 0 2px 10px rgba(30,41,70,0.08);
+  --radius-card: 22px;
+
+  /* Semantic — AA-tuned light inks over soft tinted fills, same hue meaning. */
+  --ok: #3F9D3F;      --ok-bg: rgba(74,222,128,0.16);     --ok-border: rgba(34,197,94,0.30);
+  --warn: #B4740B;    --warn-bg: rgba(245,170,60,0.16);   --warn-border: rgba(245,158,11,0.34);
+  --info: #2B74D8;    --info-bg: rgba(59,130,246,0.12);   --info-border: rgba(59,130,246,0.30);
+  --danger: #DC2626;  --danger-bg: rgba(244,63,94,0.10);  --danger-border: rgba(244,63,94,0.28);
+  --violet: #7C3AED;  --violet-bg: rgba(139,92,246,0.11); --violet-border: rgba(139,92,246,0.30);
+  --teal: #0D9488;    --teal-bg: rgba(20,184,166,0.12);   --teal-border: rgba(20,184,166,0.30);
+}
+
+/* ── Real glass for the main brandon surfaces — both themes ────────────────── */
+:root[data-theme^="brandon-"] .b-glass {
+  backdrop-filter: saturate(150%) blur(18px);
+  -webkit-backdrop-filter: saturate(150%) blur(18px);
+  position: relative;
+}
+:root[data-theme^="brandon-"] .b-glass::before {
+  content: ""; position: absolute; inset: 0; border-radius: inherit;
+  pointer-events: none; z-index: 0;
+  box-shadow: inset 0 1px 0 var(--glass-highlight, rgba(255,255,255,0.09));
+}
+/* Keep real content above the highlight overlay. */
+:root[data-theme^="brandon-"] .b-glass > * { position: relative; z-index: 1; }
+/* Softer corners + lighter blur on phones (perf + the reference reduces radius). */
+@media (max-width: 640px) {
+  :root[data-theme^="brandon-"] .b-glass {
+    border-radius: 16px;
+    backdrop-filter: saturate(140%) blur(12px);
+    -webkit-backdrop-filter: saturate(140%) blur(12px);
+  }
+}
+
+/* Page/overscroll background so the theme extends past the app content */
+:root[data-theme="brandon-dark"] body { background: #14140F; }
+:root[data-theme="brandon-light"] body { background: #EBEEF5; }
+
+/* Themed scrollbars (gated — swplaces keeps the browser default) */
+:root[data-theme^="brandon-"] ::-webkit-scrollbar { width: 10px; height: 10px; }
+:root[data-theme^="brandon-"] ::-webkit-scrollbar-thumb {
+  background: var(--border-strong, rgba(255,255,255,0.13)); border-radius: 8px; border: 2px solid transparent; background-clip: padding-box;
+}
+:root[data-theme^="brandon-"] ::-webkit-scrollbar-track { background: transparent; }
+:root[data-theme="brandon-dark"] ::selection { background: rgba(201,169,110,0.32); color: #fff; }
+:root[data-theme="brandon-light"] ::selection { background: rgba(166,124,51,0.26); color: #0B1220; }

@@ -23,7 +23,7 @@ export default function DupBadge({ lead }) {
       <span
         title={t("dup_badge")}
         aria-label={t("dup_badge")}
-        style={{ fontSize: 12, color: "#C2871F", fontWeight: 700, flexShrink: 0, lineHeight: 1 }}
+        style={{ fontSize: 12, color: "var(--warn, #C2871F)", fontWeight: 700, flexShrink: 0, lineHeight: 1 }}
       >
         ⧉
       </span>

@@ -2,10 +2,21 @@
 
 // GET /api/leads → array of leads (normalized to an array)
 export async function getLeads() {
-  const res = await fetch("/api/leads");
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const data = await res.json();
-  return Array.isArray(data) ? data : [];
+  try {
+    const res = await fetch("/api/leads");
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    return Array.isArray(data) ? data : [];
+  } catch (e) {
+    // DEV-ONLY: when the Supabase-backed endpoint isn't running locally, fall back
+    // to a brandon preview seed so the UI can be run/screenshotted. Stripped from
+    // production (import.meta.env.DEV is false there) and never used by swplaces.
+    if (import.meta.env.DEV && import.meta.env.VITE_CLIENT === "brandon") {
+      const { DEV_BRANDON_LEADS } = await import("./devSeed.js");
+      return DEV_BRANDON_LEADS;
+    }
+    throw e;
+  }
 }
 
 // PATCH /api/leads → update a lead by id. `fields` is a partial object; any of

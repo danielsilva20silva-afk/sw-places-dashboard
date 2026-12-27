@@ -55,17 +55,17 @@ export default function LeadConversation({ lead }) {
   return (
     <div>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", margin: "0 0 10px" }}>
-        <p style={{ fontSize: 10, color: "#888", textTransform: "uppercase", letterSpacing: "0.5px", margin: 0 }}>Conversa</p>
+        <p style={{ fontSize: 10, color: "var(--text-muted, #888)", textTransform: "uppercase", letterSpacing: "0.5px", margin: 0 }}>Conversa</p>
         {!loading && msgs.length > 0 && (
-          <button onClick={() => setCollapsed((c) => !c)} style={{ fontSize: 11, color: "#888", background: "none", border: "none", cursor: "pointer", fontWeight: 500 }}>
+          <button onClick={() => setCollapsed((c) => !c)} style={{ fontSize: 11, color: "var(--text-muted, #888)", background: "none", border: "none", cursor: "pointer", fontWeight: 500 }}>
             {collapsed ? `Mostrar (${msgs.length})` : "Ocultar"}
           </button>
         )}
       </div>
       {loading ? (
-        <div style={{ padding: "20px 0", textAlign: "center", color: "#AAA", fontSize: 12 }}>A carregar conversa…</div>
+        <div style={{ padding: "20px 0", textAlign: "center", color: "var(--text-faint, #AAA)", fontSize: 12 }}>A carregar conversa…</div>
       ) : !collapsed && (
-        <div ref={scrollRef} style={{ maxHeight: 320, overflowY: "auto", background: "#FAFAF9", border: "1px solid #F0F0F0", borderRadius: 12, padding: "14px", display: "flex", flexDirection: "column", gap: 10 }}>
+        <div ref={scrollRef} style={{ maxHeight: 320, overflowY: "auto", background: "var(--surface-2, #FAFAF9)", border: "1px solid var(--border-soft, #F0F0F0)", borderRadius: 12, padding: "14px", display: "flex", flexDirection: "column", gap: 10 }}>
           {msgs.map((m, i) => {
             const isUser = m.role === "user";
             const s = stamp(m.timestamp, spanDays);
@@ -75,11 +75,11 @@ export default function LeadConversation({ lead }) {
                   maxWidth: "85%", padding: "8px 12px", fontSize: 13, lineHeight: 1.45,
                   whiteSpace: "pre-wrap", wordBreak: "break-word",
                   borderRadius: isUser ? "12px 12px 4px 12px" : "12px 12px 12px 4px",
-                  background: isUser ? "#111" : "white",
-                  color: isUser ? "white" : "#111",
-                  border: isUser ? "none" : "1px solid #EBEBEB",
+                  background: isUser ? "var(--btn-primary-bg, #111)" : "var(--surface, white)",
+                  color: isUser ? "var(--btn-primary-text, white)" : "var(--text, #111)",
+                  border: isUser ? "none" : "1px solid var(--border, #EBEBEB)",
                 }}>{m.message}</div>
-                {s && <span style={{ fontSize: 9, color: "#BBB", margin: "3px 2px 0" }}>{s}</span>}
+                {s && <span style={{ fontSize: 9, color: "var(--text-faint, #BBB)", margin: "3px 2px 0" }}>{s}</span>}
               </div>
             );
           })}

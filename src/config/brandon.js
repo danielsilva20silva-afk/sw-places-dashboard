@@ -367,6 +367,12 @@ export default {
     yesterday: "Yesterday",
     days_ago_suffix: "ago",
     months_short: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
+
+    // ── Lead modal — activity feed + prev/next nav ──
+    activity_title: "Activity",
+    activity_status_prefix: "Moved to",
+    nav_prev: "Previous",
+    nav_next: "Next",
   },
 
   branding: {

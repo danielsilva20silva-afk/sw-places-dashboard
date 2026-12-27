@@ -387,6 +387,12 @@ const DEFAULTS = {
   yesterday: "Ontem",
   days_ago_suffix: "atrás",               // "{n}d atrás"
   months_short: ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"],
+
+  // ── Lead modal (brandon) — activity feed + prev/next nav ──
+  activity_title: "Atividade",
+  activity_status_prefix: "Movido para",
+  nav_prev: "Anterior",
+  nav_next: "Seguinte",
 };
 
 export function t(key) {

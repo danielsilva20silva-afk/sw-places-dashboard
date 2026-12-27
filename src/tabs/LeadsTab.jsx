@@ -3,6 +3,7 @@ import { STATUSES, BUDGETS, INTENTIONS, GOLD } from "../constants";
 import { cleanField, isValidPhone, isValidEmail, leadTime, isRealLead, normalizeText, sourceCampaignLabel } from "../utils";
 import { hasFeature } from "../config";
 import { CLASSIFICATION_CONFIG } from "../constants";
+import { NO_ANSWER_STATUS } from "../followups";
 import { suggestClassification } from "../suggestClassification";
 import { parseBudget, budgetInBucket } from "../budgetMatch";
 import { t } from "../labels";
@@ -15,6 +16,7 @@ import ClassificationBadge from "../components/ClassificationBadge";
 import LeadRowMobile from "../components/LeadRowMobile";
 import DupBadge from "../components/DupBadge";
 import NextActionCell from "../components/NextActionCell";
+import PipelineBoard from "../components/PipelineBoard";
 import useIsMobile from "../useIsMobile";
 import { exportLeadsCsv } from "../leadsCsv";
 
@@ -28,12 +30,12 @@ const NO_CLASSIFICATION = "Sem classificação";
 // image). Cosmetic-only; applies to every toolbar select in both clients.
 const CHEVRON = "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23666' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E\")";
 const selectStyle = {
-  border: "1px solid #E5E5E5", borderRadius: 10, padding: "9px 34px 9px 12px", fontSize: 13,
-  color: "#111", backgroundColor: "white", cursor: "pointer", outline: "none",
+  border: "1px solid var(--border, #E5E5E5)", borderRadius: 10, padding: "9px 34px 9px 12px", fontSize: 13,
+  color: "var(--text, #111)", backgroundColor: "var(--surface-2, white)", cursor: "pointer", outline: "none",
   appearance: "none", WebkitAppearance: "none", MozAppearance: "none",
   backgroundImage: CHEVRON, backgroundRepeat: "no-repeat", backgroundPosition: "right 12px center",
 };
-const exportBtnStyle = { border: "1px solid #E5E5E5", background: "white", color: "#333", borderRadius: 10, padding: "9px 12px", fontSize: 13, fontWeight: 600, cursor: "pointer", whiteSpace: "nowrap" };
+const exportBtnStyle = { border: "1px solid var(--border, #E5E5E5)", background: "var(--surface-2, white)", color: "var(--text-muted, #333)", borderRadius: 10, padding: "9px 12px", fontSize: 13, fontWeight: 600, cursor: "pointer", whiteSpace: "nowrap" };
 
 // [value, labelKey] — value is the stable internal key, label is translated at
 // render time via t() so it follows the client's UI language.
@@ -53,7 +55,7 @@ function optLabel(o) {
 
 function FilterLabel({ children }) {
   return (
-    <p style={{ fontSize: 10, color: "#999", textTransform: "uppercase", letterSpacing: "0.5px", fontWeight: 600, margin: "0 0 5px" }}>{children}</p>
+    <p style={{ fontSize: 10, color: "var(--text-muted, #999)", textTransform: "uppercase", letterSpacing: "0.5px", fontWeight: 600, margin: "0 0 5px" }}>{children}</p>
   );
 }
 
@@ -136,7 +138,7 @@ function matchArea(lead, sel) {
   return vals.some((v) => v.includes(selN) || v.includes(openN));
 }
 
-export default function LeadsTab({ leads: allLeads, onOpenLead, onStatusChange, onCreateLead, actionsView, archiveOn, archivedLeads = [], onUnarchive, onApplyClassifications }) {
+export default function LeadsTab({ leads: allLeads, onOpenLead, onStatusChange, onCreateLead, actionsView, archiveOn, archivedLeads = [], onUnarchive, onApplyClassifications, initialFilters, followupsView }) {
   const nextActionFor = (lead) => (actionsView ? (actionsView.get(String(lead.id))?.next || null) : null);
   const suggestOn = hasFeature("classSuggest");
   const suggestFor = (lead) => (suggestOn ? suggestClassification(lead) : null);
@@ -151,14 +153,31 @@ export default function LeadsTab({ leads: allLeads, onOpenLead, onStatusChange, 
   const [filterBudget, setFilterBudget] = useState("Todos");
   const [filterIntention, setFilterIntention] = useState("Todas");
   const [filterArea, setFilterArea] = useState("Todas");
-  const [filterStatus, setFilterStatus] = useState("Todos");
-  const [filterClassification, setFilterClassification] = useState("Todas");
-  const [filterPeriod, setFilterPeriod] = useState("all");
+  // Filters seed from a dashboard KPI deep-link (initialFilters) when present;
+  // otherwise the usual "show all" defaults. swplaces passes no initialFilters, so
+  // every default below is byte-identical to before.
+  const [filterStatus, setFilterStatus] = useState(initialFilters?.status || "Todos");
+  const [filterClassification, setFilterClassification] = useState(initialFilters?.classification || "Todas");
+  const [filterPeriod, setFilterPeriod] = useState(initialFilters?.period || "all");
   const [filterContact, setFilterContact] = useState("all");
   const [filterSource, setFilterSource] = useState("Todas");
   const [sortOrder, setSortOrder] = useState("recent");
   const [search, setSearch] = useState("");
   const [showForm, setShowForm] = useState(false);
+  // Table ⇆ Pipeline (kanban) view. brandon only (followupCadence) — swplaces
+  // never sees the toggle and `view` is always "table" (no localStorage read), so
+  // its render path is byte-identical. The choice persists per device.
+  const pipelineOn = hasFeature("followupCadence");
+  const [view, setView] = useState(() => {
+    if (!pipelineOn) return "table";
+    try { return localStorage.getItem("brandon.leadsView") === "pipeline" ? "pipeline" : "table"; } catch { return "table"; }
+  });
+  const pickView = (v) => { setView(v); try { localStorage.setItem("brandon.leadsView", v); } catch { /* ignore */ } };
+  // Cadence-based segment (brandon drill-down): "due" | "overdue" | "noanswer" |
+  // "all". Only ever non-"all" when a followup-cadence KPI deep-linked here, and
+  // only filters when followupsView is supplied → swplaces (no followupsView, no
+  // initialFilters) always keeps "all" and this predicate is inert.
+  const [cadenceFilter, setCadenceFilter] = useState(initialFilters?.cadence || "all");
 
   // Distinct source options present in the data, each shown in short form (Meta
   // campaign/form values collapse to their middle segment, e.g. "BUYERS REEL";
@@ -199,6 +218,14 @@ export default function LeadsTab({ leads: allLeads, onOpenLead, onStatusChange, 
     if (filterSource !== "Todas" && !leadSources(l).includes(filterSource)) return false;
     if (!inPeriod(l, filterPeriod)) return false;
     if (!matchContact(l, filterContact)) return false;
+    // Cadence segment (brandon KPI drill-down). Inert unless a segment is active
+    // AND the cadence view is supplied, so swplaces is unaffected.
+    if (cadenceFilter !== "all" && followupsView) {
+      const fu = followupsView.get(String(l.id));
+      if (cadenceFilter === "due" && !(fu && (fu.isDueToday || fu.isOverdue))) return false;
+      if (cadenceFilter === "overdue" && !(fu && fu.isOverdue)) return false;
+      if (cadenceFilter === "noanswer" && !(fu && fu.isOverdue && l.status === NO_ANSWER_STATUS)) return false;
+    }
     // Search matches ALL displayed lead fields (name/email/phone/budget/intention/
     // source/status/notes/classification), case- and accent-insensitive.
     if (q) {
@@ -239,7 +266,7 @@ export default function LeadsTab({ leads: allLeads, onOpenLead, onStatusChange, 
       <div style={{ display: "flex", gap: 12, marginBottom: 16, flexWrap: "wrap", alignItems: "flex-end" }}>
         <div style={{ flex: 1, minWidth: 160 }}>
           <FilterLabel>{t("search_label")}</FilterLabel>
-          <input value={search} onChange={e => setSearch(e.target.value)} placeholder={t("search_ph")} style={{ width: "100%", border: "1px solid #E5E5E5", borderRadius: 10, padding: "9px 14px", fontSize: 13, outline: "none", color: "#111", background: "white", fontFamily: "inherit", boxSizing: "border-box" }} />
+          <input value={search} onChange={e => setSearch(e.target.value)} placeholder={t("search_ph")} style={{ width: "100%", border: "1px solid var(--border, #E5E5E5)", borderRadius: 10, padding: "9px 14px", fontSize: 13, outline: "none", color: "var(--text, #111)", background: "var(--surface-2, white)", fontFamily: "inherit", boxSizing: "border-box" }} />
         </div>
         {/* String-value filters: option VALUE stays the data/sentinel; the DISPLAY
             is translated via optLabel (sentinels) — data values pass through. */}
@@ -278,36 +305,53 @@ export default function LeadsTab({ leads: allLeads, onOpenLead, onStatusChange, 
           <FilterLabel>{t("export_csv")}</FilterLabel>
           <div style={{ display: "flex", gap: 6 }}>
             <button onClick={() => exportLeadsCsv(leads)} title={t("export_all_title")} style={exportBtnStyle}>
-              ⬇ {t("export_all")} <span style={{ color: "#AAA", fontWeight: 500 }}>({leads.length})</span>
+              ⬇ {t("export_all")} <span style={{ color: "var(--text-faint, #AAA)", fontWeight: 500 }}>({leads.length})</span>
             </button>
             <button onClick={() => exportLeadsCsv(sorted)} title={t("export_filtered_title")} style={exportBtnStyle}>
-              {t("export_filtered")} <span style={{ color: "#AAA", fontWeight: 500 }}>({sorted.length})</span>
+              {t("export_filtered")} <span style={{ color: "var(--text-faint, #AAA)", fontWeight: 500 }}>({sorted.length})</span>
             </button>
           </div>
         </div>
         <div style={{ alignSelf: "flex-end", paddingBottom: 10 }}>
-          <span style={{ fontSize: 12, color: "#AAA" }}>{sorted.length} lead{sorted.length !== 1 ? "s" : ""}</span>
+          <span style={{ fontSize: 12, color: "var(--text-faint, #AAA)" }}>{sorted.length} lead{sorted.length !== 1 ? "s" : ""}</span>
         </div>
         {suggestions.length > 0 && (
           <div style={{ alignSelf: "flex-end" }}>
             <button onClick={runBulkApply} title={t("cls_bulk_confirm")} style={{
-              background: "#FFFBEB", color: "#92400E", border: "1px solid #FDE68A", borderRadius: 10,
+              background: "var(--warn-bg, #FFFBEB)", color: "var(--warn, #92400E)", border: "1px solid var(--warn-border, #FDE68A)", borderRadius: 10,
               padding: "9px 14px", fontSize: 13, fontWeight: 600, cursor: "pointer", whiteSpace: "nowrap",
             }}>{t("cls_apply")} {suggestions.length} {t("cls_suggested_plural")}</button>
           </div>
         )}
         <div style={{ alignSelf: "flex-end" }}>
-          <button onClick={() => setShowForm(true)} style={{ background: "#111", color: "white", border: "none", borderRadius: 10, padding: "9px 14px", fontSize: 13, fontWeight: 600, cursor: "pointer", whiteSpace: "nowrap" }}>{t("new_lead")}</button>
+          <button onClick={() => setShowForm(true)} style={{ background: "var(--btn-primary-bg, #111)", color: "var(--btn-primary-text, white)", border: "none", borderRadius: 10, padding: "9px 14px", fontSize: 13, fontWeight: 600, cursor: "pointer", whiteSpace: "nowrap" }}>{t("new_lead")}</button>
         </div>
       </div>
+
+      {/* Active cadence segment (from a dashboard KPI drill-down) — a removable chip
+          that keeps the drill-down context visible. Only rendered when a segment is
+          active (never on swplaces). */}
+      {cadenceFilter !== "all" && followupsView && (
+        <div style={{ marginBottom: 16 }}>
+          <button onClick={() => setCadenceFilter("all")} style={{
+            display: "inline-flex", alignItems: "center", gap: 8,
+            background: "var(--accent-tint, #F5F0E6)", color: "var(--accent, #8A6D2F)",
+            border: "1px solid var(--accent-tint-strong, #E7DCC4)", borderRadius: 999,
+            padding: "6px 10px 6px 12px", fontSize: 12, fontWeight: 600, cursor: "pointer",
+          }}>
+            {cadenceFilter === "noanswer" ? "No-answer overdue" : cadenceFilter === "overdue" ? "Overdue" : "Due / overdue"}
+            <span aria-hidden style={{ fontSize: 14, lineHeight: 1, opacity: 0.8 }}>×</span>
+          </button>
+        </div>
+      )}
 
       {/* Archived toggle — only for clients with the feature, and only once there's
           something archived. Switches the list below to the hidden leads. */}
       {archiveOn && archived.length > 0 && (
         <div style={{ marginBottom: 16 }}>
           <button onClick={() => setShowArchived(v => !v)} style={{
-            background: showArchived ? "#F8F7F4" : "none", border: showArchived ? "1px solid #E7E5E4" : "none",
-            color: showArchived ? "#111" : "#888", borderRadius: 8, padding: "6px 10px",
+            background: showArchived ? "var(--surface-2, #F8F7F4)" : "none", border: showArchived ? "1px solid var(--border, #E7E5E4)" : "none",
+            color: showArchived ? "var(--text, #111)" : "var(--text-muted, #888)", borderRadius: 8, padding: "6px 10px",
             fontSize: 13, fontWeight: 600, cursor: "pointer",
           }}>
             {showArchived ? `← ${t("arch_back_to_active")}` : `${t("arch_view")} (${archived.length})`}
@@ -317,45 +361,69 @@ export default function LeadsTab({ leads: allLeads, onOpenLead, onStatusChange, 
 
       {showForm && <LeadFormModal onClose={() => setShowForm(false)} onCreate={onCreateLead} />}
 
+      {/* Table ⇆ Pipeline toggle (brandon only; hidden while viewing the archive). */}
+      {pipelineOn && !(archiveOn && showArchived) && (
+        <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 14 }}>
+          <div style={{ display: "inline-flex", background: "var(--surface-2, #F1F0ED)", border: "1px solid var(--border, #E5E5E5)", borderRadius: 10, padding: 3, gap: 3 }}>
+            {[["table", "Table"], ["pipeline", "Pipeline"]].map(([v, label]) => (
+              <button key={v} onClick={() => pickView(v)} style={{
+                border: "none", cursor: "pointer", borderRadius: 7, padding: "6px 14px", fontSize: 13, fontWeight: 600,
+                background: view === v ? "var(--surface-3, white)" : "transparent",
+                color: view === v ? "var(--text, #111)" : "var(--text-muted, #888)",
+                boxShadow: view === v ? "var(--shadow-sm, 0 1px 2px rgba(0,0,0,0.08))" : "none",
+              }}>{label}</button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {archiveOn && showArchived ? (
         /* Archived leads — hidden from every other view; each row can be restored. */
-        <div style={{ background: "white", borderRadius: 16, border: "1px solid #EBEBEB" }}>
+        <div style={{ background: "var(--surface, white)", borderRadius: 16, border: "1px solid var(--border, #EBEBEB)", boxShadow: "var(--shadow-card, none)" }}>
           {archived.length === 0 ? (
-            <div style={{ padding: "60px", textAlign: "center", color: "#CCC", fontSize: 14 }}>
+            <div style={{ padding: "60px", textAlign: "center", color: "var(--text-ghost, #CCC)", fontSize: 14 }}>
               <div style={{ fontSize: 32, marginBottom: 12 }}>🗄️</div>{t("arch_empty")}
             </div>
           ) : archived.map((lead, i) => (
-            <div key={lead.id} onClick={() => onOpenLead(lead)} style={{
+            <div key={lead.id} onClick={() => onOpenLead(lead, archived)} style={{
               display: "flex", alignItems: "center", gap: 14, padding: "14px 20px",
-              borderBottom: i < archived.length - 1 ? "1px solid #F5F5F5" : "none", cursor: "pointer",
+              borderBottom: i < archived.length - 1 ? "1px solid var(--border-soft, #F5F5F5)" : "none", cursor: "pointer",
               borderRadius: `${i === 0 ? "16px 16px" : "0 0"} ${i === archived.length - 1 ? "16px 16px" : "0 0"}`,
             }}
-              onMouseEnter={e => e.currentTarget.style.background = "#FAFAFA"}
+              onMouseEnter={e => e.currentTarget.style.background = "var(--surface-hover, #FAFAFA)"}
               onMouseLeave={e => e.currentTarget.style.background = "transparent"}
             >
               <Avatar name={lead.name} size={36} />
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 3 }}>
-                  <span style={{ fontSize: 14, fontWeight: 600, color: "#111", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{lead.name}</span>
+                  <span style={{ fontSize: 14, fontWeight: 600, color: "var(--text, #111)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{lead.name}</span>
                   <DupBadge lead={lead} />
                 </div>
                 <LeadMeta lead={lead} />
               </div>
               <div onClick={e => e.stopPropagation()} style={{ flexShrink: 0 }}>
                 <button onClick={() => onUnarchive(lead.id)} style={{
-                  background: "#F0FDF4", color: "#15803D", border: "1px solid #BBF7D0",
+                  background: "var(--ok-bg, #F0FDF4)", color: "var(--ok, #15803D)", border: "1px solid var(--ok-border, #BBF7D0)",
                   borderRadius: 8, padding: "7px 12px", fontSize: 12, fontWeight: 600, cursor: "pointer", whiteSpace: "nowrap",
                 }}>{t("arch_unarchive")}</button>
               </div>
             </div>
           ))}
         </div>
+      ) : pipelineOn && view === "pipeline" ? (
+        <PipelineBoard
+          leads={sorted}
+          followupsView={followupsView}
+          onStatusChange={onStatusChange}
+          onOpenLead={onOpenLead}
+          isMobile={isMobile}
+        />
       ) : (
       /* No overflow:hidden — it would clip the StatusDropdown menu on the last rows.
          The card look is kept via border + borderRadius; edge rows round their own corners. */
-      <div style={{ background: "white", borderRadius: 16, border: "1px solid #EBEBEB" }}>
+      <div style={{ background: "var(--surface, white)", borderRadius: 16, border: "1px solid var(--border, #EBEBEB)", boxShadow: "var(--shadow-card, none)" }}>
         {sorted.length === 0 ? (
-          <div style={{ padding: "60px", textAlign: "center", color: "#CCC", fontSize: 14 }}>
+          <div style={{ padding: "60px", textAlign: "center", color: "var(--text-ghost, #CCC)", fontSize: 14 }}>
             <div style={{ fontSize: 32, marginBottom: 12 }}>🔍</div>{t("empty_leads")}
           </div>
         ) : sorted.map((lead, i) => (
@@ -363,29 +431,29 @@ export default function LeadsTab({ leads: allLeads, onOpenLead, onStatusChange, 
             <LeadRowMobile
               key={lead.id}
               lead={lead}
-              onOpen={onOpenLead}
+              onOpen={(l) => onOpenLead(l, sorted)}
               onStatusChange={onStatusChange}
               showNotesIcon
               nextAction={nextActionFor(lead)}
               suggested={suggestFor(lead)}
               style={{
-                borderBottom: i < sorted.length - 1 ? "1px solid #F5F5F5" : "none",
+                borderBottom: i < sorted.length - 1 ? "1px solid var(--border-soft, #F5F5F5)" : "none",
                 borderRadius: `${i === 0 ? "16px 16px" : "0 0"} ${i === sorted.length - 1 ? "16px 16px" : "0 0"}`,
               }}
             />
           ) : (
-          <div key={lead.id} onClick={() => onOpenLead(lead)} style={{
+          <div key={lead.id} onClick={() => onOpenLead(lead, sorted)} style={{
             display: "flex", alignItems: "center", gap: 14, padding: "14px 20px",
-            borderBottom: i < sorted.length - 1 ? "1px solid #F5F5F5" : "none", cursor: "pointer",
+            borderBottom: i < sorted.length - 1 ? "1px solid var(--border-soft, #F5F5F5)" : "none", cursor: "pointer",
             borderRadius: `${i === 0 ? "16px 16px" : "0 0"} ${i === sorted.length - 1 ? "16px 16px" : "0 0"}`,
           }}
-            onMouseEnter={e => e.currentTarget.style.background = "#FAFAFA"}
+            onMouseEnter={e => e.currentTarget.style.background = "var(--surface-hover, #FAFAFA)"}
             onMouseLeave={e => e.currentTarget.style.background = "transparent"}
           >
             <Avatar name={lead.name} size={36} />
             <div style={{ flex: 1, minWidth: 0 }}>
               <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 3 }}>
-                <span style={{ fontSize: 14, fontWeight: 600, color: "#111", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{lead.name}</span>
+                <span style={{ fontSize: 14, fontWeight: 600, color: "var(--text, #111)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{lead.name}</span>
                 <ClassificationBadge value={lead.classification} suggested={suggestFor(lead)} />
                 {cleanField(lead.notes) && <span title={cleanField(lead.notes)} style={{ fontSize: 11, color: GOLD }}>📝</span>}
                 <DupBadge lead={lead} />
