@@ -8,7 +8,7 @@
    of the variables below are defined there — every converted style resolves to
    its original-literal fallback and renders exactly as before.
 
-   Brandon sets data-theme to one of two full token sets (main.jsx, default dark,
+   Brandon sets data-theme to one of two full token sets (main.jsx, default light,
    toggled at runtime, persisted per device):
      • brandon-dark  — soft warm charcoal base, large olive/amber glows, puffy
        translucent cards (strong backdrop-blur on the floating glass surfaces).
@@ -21,7 +21,7 @@
    many scrolling rows. Mobile reduces radius + blur.
    ─────────────────────────────────────────────────────────────────────────── */
 
-/* ═══ DARK (default) ═══════════════════════════════════════════════════════ */
+/* ═══ DARK ═════════════════════════════════════════════════════════════════ */
 :root[data-theme="brandon-dark"] {
   color-scheme: dark;
 
@@ -201,3 +201,130 @@
 :root[data-theme^="brandon-"] ::-webkit-scrollbar-track { background: transparent; }
 :root[data-theme="brandon-dark"] ::selection { background: rgba(201,169,110,0.32); color: #fff; }
 :root[data-theme="brandon-light"] ::selection { background: rgba(166,124,51,0.26); color: #0B1220; }
+
+/* ═══ GLOBE LOADER ═════════════════════════════════════════════════════════
+   Brandon-only sci-fi loader chrome (LoadingTransition / LoadingGlobe). These
+   classes only ever appear in brandon DOM, so swplaces (which never renders the
+   loader) is unaffected. Dark = cinematic space stage; light overrides below. */
+.b-globe-loader {
+  position: fixed; inset: 0; z-index: 60;
+  overflow: hidden;
+  animation: b-globe-in .3s ease both;
+  transition: opacity .45s ease, transform .55s cubic-bezier(.4,0,.2,1), filter .45s ease;
+}
+.b-globe-loader.mini, .b-globe-loader.contained { position: absolute; z-index: 5; }
+.b-globe-host.full.loading { position: relative; min-height: 72vh; }
+.b-globe-loader.exiting { opacity: 0; transform: scale(1.12); filter: blur(10px); pointer-events: none; }
+.b-globe-loader.reduced { animation: none; transition: opacity .28s ease; }
+.b-globe-loader.reduced.exiting { opacity: 0; transform: none; filter: none; }
+@keyframes b-globe-in { from { opacity: 0; } to { opacity: 1; } }
+
+/* Stage background (sits behind the canvas) */
+.b-globe-bg {
+  position: absolute; inset: 0;
+  background:
+    radial-gradient(1000px 600px at 50% 45%, rgba(255,140,50,.05), transparent 65%),
+    #07090d;
+}
+.b-globe-host.mini { position: relative; min-height: 220px; }
+.b-globe-loader.mini .b-globe-bg {
+  background:
+    radial-gradient(420px 320px at 50% 45%, rgba(255,140,50,.06), transparent 68%),
+    rgba(7,9,13,.92);
+  border-radius: inherit;
+}
+
+/* Title */
+.b-globe-title {
+  position: absolute; top: 7%; left: 50%; transform: translateX(-50%);
+  text-align: center; color: #e8edf3; pointer-events: none;
+}
+.b-globe-title b {
+  font-size: 13px; letter-spacing: .5em; font-weight: 600; text-indent: .5em;
+  display: block; animation: b-globe-fade 2.2s ease-in-out infinite;
+}
+.b-globe-title span {
+  display: block; margin-top: 7px; font-size: 9.5px; letter-spacing: .3em;
+  opacity: .4; font-variant-numeric: tabular-nums;
+}
+@keyframes b-globe-fade { 0%,100% { opacity: .45; } 50% { opacity: 1; } }
+
+/* HUD boxes */
+.b-globe-hud {
+  position: absolute; font-size: 10.5px; letter-spacing: .16em; color: #cfd8e3;
+  pointer-events: none;
+}
+.b-globe-hud .bar { height: 3px; margin-bottom: 6px; }
+.b-globe-hud .box {
+  border: 1px solid rgba(160,190,220,.22); border-left-width: 2px;
+  background: rgba(8,12,18,.55); padding: 8px 12px; backdrop-filter: blur(5px);
+}
+.b-globe-hud .big { font-size: 21px; font-weight: 600; color: #fff; letter-spacing: .05em; font-variant-numeric: tabular-nums; }
+.b-globe-hud .sub { opacity: .5; font-size: 9px; margin-top: 3px; letter-spacing: .2em; }
+.b-globe-hud.h1 { top: 26%; right: 14%; }
+.b-globe-hud.h2 { bottom: 20%; left: 11%; }
+.b-globe-hud.h3 { top: 16%; left: 12%; opacity: .8; }
+
+/* Corner brackets */
+.b-globe-corner { position: absolute; width: 26px; height: 26px; border: 1px solid rgba(160,190,220,.3); pointer-events: none; }
+.b-globe-corner.c1 { top: 14px; left: 14px; border-right: 0; border-bottom: 0; }
+.b-globe-corner.c2 { top: 14px; right: 14px; border-left: 0; border-bottom: 0; }
+.b-globe-corner.c3 { bottom: 14px; left: 14px; border-right: 0; border-top: 0; }
+.b-globe-corner.c4 { bottom: 14px; right: 14px; border-left: 0; border-top: 0; }
+
+/* Progress bar */
+.b-globe-prog { position: absolute; bottom: 9%; left: 50%; transform: translateX(-50%); width: min(420px, 70vw); pointer-events: none; }
+.b-globe-prog.mini { bottom: 16%; width: min(220px, 60%); }
+.b-globe-prog .track { position: relative; height: 3px; background: rgba(170,195,220,.14); border-radius: 2px; }
+.b-globe-prog .fill {
+  position: relative; height: 100%; width: 0%; border-radius: 2px;
+  background: linear-gradient(90deg, rgba(232,162,60,.25), #e8a23c 60%, #ffd9a0);
+  box-shadow: 0 0 12px rgba(232,162,60,.55); transition: width .25s linear;
+}
+.b-globe-prog .fill::after {
+  content: ''; position: absolute; right: -3px; top: 50%; transform: translateY(-50%);
+  width: 7px; height: 7px; border-radius: 50%; background: #ffe2b0; box-shadow: 0 0 10px 3px rgba(255,200,120,.8);
+}
+.b-globe-prog .meta { display: flex; justify-content: space-between; margin-top: 8px; font-size: 9.5px; letter-spacing: .24em; color: #cfd8e3; opacity: .55; font-variant-numeric: tabular-nums; }
+.b-globe-prog .tick { position: absolute; top: -3px; width: 1px; height: 9px; background: rgba(170,195,220,.25); }
+
+/* Reveal stagger for the content that rises in under the fading loader */
+.b-globe-reveal > * { opacity: 0; transform: translateY(14px); animation: b-globe-rise .5s cubic-bezier(.2,.7,.2,1) forwards; }
+.b-globe-reveal > *:nth-child(1) { animation-delay: .06s; }
+.b-globe-reveal > *:nth-child(2) { animation-delay: .12s; }
+.b-globe-reveal > *:nth-child(3) { animation-delay: .18s; }
+.b-globe-reveal > *:nth-child(4) { animation-delay: .24s; }
+.b-globe-reveal > *:nth-child(5) { animation-delay: .32s; }
+.b-globe-reveal > *:nth-child(6) { animation-delay: .40s; }
+.b-globe-reveal > *:nth-child(7) { animation-delay: .48s; }
+.b-globe-reveal > *:nth-child(n+8) { animation-delay: .54s; }
+@keyframes b-globe-rise { to { opacity: 1; transform: none; } }
+
+/* ── Light theme overrides ── */
+:root[data-theme="brandon-light"] .b-globe-bg {
+  background:
+    radial-gradient(1000px 600px at 50% 42%, rgba(220,150,70,.10), transparent 62%),
+    radial-gradient(760px 520px at 50% 60%, rgba(120,150,190,.10), transparent 66%),
+    #eceff4;
+}
+:root[data-theme="brandon-light"] .b-globe-loader.mini .b-globe-bg {
+  background:
+    radial-gradient(420px 320px at 50% 45%, rgba(220,150,70,.12), transparent 68%),
+    rgba(236,239,244,.95);
+}
+:root[data-theme="brandon-light"] .b-globe-title { color: #26303c; }
+:root[data-theme="brandon-light"] .b-globe-title span { opacity: .55; }
+:root[data-theme="brandon-light"] .b-globe-hud { color: #41505f; }
+:root[data-theme="brandon-light"] .b-globe-hud .box { border-color: rgba(70,100,140,.28); background: rgba(255,255,255,.6); }
+:root[data-theme="brandon-light"] .b-globe-hud .big { color: #17202b; }
+:root[data-theme="brandon-light"] .b-globe-corner { border-color: rgba(70,100,140,.35); }
+:root[data-theme="brandon-light"] .b-globe-prog .track { background: rgba(60,90,130,.16); }
+:root[data-theme="brandon-light"] .b-globe-prog .fill { background: linear-gradient(90deg, rgba(180,116,51,.3), #b47433 60%, #e0a65c); box-shadow: 0 0 10px rgba(180,116,51,.4); }
+:root[data-theme="brandon-light"] .b-globe-prog .fill::after { background: #c98f3f; box-shadow: 0 0 8px 2px rgba(201,143,63,.6); }
+:root[data-theme="brandon-light"] .b-globe-prog .meta { color: #41505f; opacity: .7; }
+:root[data-theme="brandon-light"] .b-globe-prog .tick { background: rgba(60,90,130,.3); }
+
+@media (prefers-reduced-motion: reduce) {
+  .b-globe-title b { animation: none; opacity: .85; }
+  .b-globe-reveal > * { animation: none; opacity: 1; transform: none; }
+}
