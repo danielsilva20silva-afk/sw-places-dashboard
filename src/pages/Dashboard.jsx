@@ -804,6 +804,8 @@ export default function Dashboard({ onLogout }) {
                 onLogNoAnswerEmail={logNoAnswerEmail}
                 onCompleteAction={completeAction}
                 calendarActionEvents={calendarActionEvents}
+                followupsView={followupCadenceOn ? followupsView : null}
+                onOpenAds={hasFeature("adsInsights") ? () => selectTab("ads") : undefined}
               />
             )}
 
