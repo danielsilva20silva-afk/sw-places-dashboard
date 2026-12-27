@@ -1612,6 +1612,67 @@ async function handleProperties(req, res) {
   }
 }
 
+// ── content calendar (Brandon's posting schedule from Silva OS, VIEW-ONLY proxy) ──
+// GET → { posts:[{id,date,status,platforms,type,caption,thumbnailUrl}], count, cached,
+// fetchedAt } | { posts:[], unavailable:true }. Proxies the Silva OS feed (env
+// SILVA_OS_FEED_URL + SILVA_OS_FEED_TOKEN) with a 15-min warm cache (ads-insights
+// spirit). The feed token stays SERVER-SIDE and never reaches the frontend; `portalUrl`
+// from the feed is dropped (Brandon has no Silva OS access — no portal links in the UI).
+// Degrades gracefully: missing env or an unreachable feed → soft `unavailable` notice.
+const CONTENT_CACHE_TTL_MS = 15 * 60 * 1000;
+const CONTENT_FETCH_TIMEOUT_MS = 8000;
+let contentCache = null; // { at:number, payload } — survives within one warm lambda
+
+// Map a raw feed post to the minimal, safe shape the dashboard renders. Only these
+// fields cross to the frontend; portalUrl and any other feed field are discarded.
+function sanitizeContentPost(p) {
+  const platforms = Array.isArray(p?.platforms) ? p.platforms.map(s).filter(Boolean) : [];
+  const status = s(p?.status).trim().toLowerCase();
+  return {
+    id: s(p?.id),
+    date: s(p?.date).trim() || null,          // ISO date (YYYY-MM-DD…) or null → backlog
+    status: ["scheduled", "published", "failed", "backlog"].includes(status) ? status : "backlog",
+    platforms,
+    type: s(p?.type).trim() || null,
+    caption: s(p?.caption),                   // excerpt only
+    thumbnailUrl: s(p?.thumbnailUrl).trim() || null, // null → UI shows a platform icon
+  };
+}
+
+async function handleContentCalendar(req, res) {
+  if (req.method !== "GET") {
+    res.setHeader("Allow", "GET");
+    return res.status(405).json({ error: "Method not allowed" });
+  }
+  if (contentCache && Date.now() - contentCache.at < CONTENT_CACHE_TTL_MS) {
+    return res.status(200).json({ ...contentCache.payload, cached: true });
+  }
+  const base = process.env.SILVA_OS_FEED_URL;
+  const token = process.env.SILVA_OS_FEED_TOKEN;
+  if (!base || !token) {
+    return res.status(200).json({ posts: [], count: 0, unavailable: true, reason: "not-configured" });
+  }
+  const url = base + (base.includes("?") ? "&" : "?") + "client=brandon";
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), CONTENT_FETCH_TIMEOUT_MS);
+  try {
+    const r = await fetch(url, { headers: { "x-feed-token": token }, signal: ctrl.signal });
+    if (!r.ok) throw new Error(`feed HTTP ${r.status}`);
+    const data = await r.json();
+    const raw = Array.isArray(data) ? data : (Array.isArray(data?.posts) ? data.posts : []);
+    const posts = raw.map(sanitizeContentPost).filter((p) => p.id);
+    const payload = { posts, count: posts.length, fetchedAt: new Date().toISOString() };
+    contentCache = { at: Date.now(), payload };
+    return res.status(200).json({ ...payload, cached: false });
+  } catch (e) {
+    console.error("[content-calendar] feed fetch failed:", e?.message);
+    if (contentCache) return res.status(200).json({ ...contentCache.payload, cached: true, stale: true });
+    return res.status(200).json({ posts: [], count: 0, unavailable: true, reason: "unreachable" });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // ── unsubscribe (public, no auth — the token is the proof) ──
 // GET  ?id=<leadId>&t=<hmac> → verify, suppress, show a branded "unsubscribed" page.
 // POST (same params) → RFC 8058 one-click; suppress and return 200 (no body needed).
@@ -1727,9 +1788,13 @@ export default async function handler(req, res) {
   if (resource === "properties" && !serverConfig.propertiesEnabled) {
     return res.status(403).json({ error: "Properties aren't available for this client." });
   }
-  const KNOWN = ["links", "templates", "greetings", "actions", "archive", "ads-insights", "meta-pull", "email-campaigns", "email-suppression", "email-send", "email-segments", "properties"];
+  // Content calendar (Silva OS posting feed, VIEW-ONLY proxy) — brandon-only.
+  if (resource === "content-calendar" && !serverConfig.contentEnabled) {
+    return res.status(403).json({ error: "The content calendar isn't available for this client." });
+  }
+  const KNOWN = ["links", "templates", "greetings", "actions", "archive", "ads-insights", "meta-pull", "email-campaigns", "email-suppression", "email-send", "email-segments", "properties", "content-calendar"];
   if (!KNOWN.includes(resource)) {
-    return res.status(400).json({ error: "resource inválido (usa 'links', 'templates', 'greetings', 'actions', 'archive', 'ads-insights', 'meta-pull', 'email-campaigns', 'email-suppression', 'email-send', 'email-segments', 'properties' ou 'unsubscribe')." });
+    return res.status(400).json({ error: "resource inválido (usa 'links', 'templates', 'greetings', 'actions', 'archive', 'ads-insights', 'meta-pull', 'email-campaigns', 'email-suppression', 'email-send', 'email-segments', 'properties', 'content-calendar' ou 'unsubscribe')." });
   }
 
   // Properties reads the external Neon DB, not Supabase — route it before the Supabase
@@ -1740,6 +1805,17 @@ export default async function handler(req, res) {
     } catch (err) {
       console.error("brandon-store [properties] error:", err?.message || err);
       return res.status(200).json({ properties: [], count: 0, unavailable: true, reason: "error" });
+    }
+  }
+
+  // Content calendar proxies an external HTTP feed (Silva OS), not Supabase — route it
+  // before the Supabase check so it works independently and degrades on its own.
+  if (resource === "content-calendar") {
+    try {
+      return await handleContentCalendar(req, res);
+    } catch (err) {
+      console.error("brandon-store [content-calendar] error:", err?.message || err);
+      return res.status(200).json({ posts: [], count: 0, unavailable: true, reason: "error" });
     }
   }
 

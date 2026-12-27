@@ -34,7 +34,10 @@ const CONFIGS = {
   // propertiesEnabled: the "Properties" page — live Blue Sky Villas listings from the
   // external read-only Neon DB (api/brandon-store.js?resource=properties, SELECT-only).
   // Needs env NEON_LISTINGS_URL; degrades gracefully when unset. Off for other clients.
-  brandon: { dataSource: "composite", sources: ["supabase", "metaLeadsSheet"], followups: true, dedupe: true, templates: true, actions: true, archive: true, classSuggest: true, followupCadence: true, adsInsights: true, emailsEnabled: true, propertiesEnabled: true, notifications: false },
+  // contentEnabled: the "Content" page — Brandon's posting calendar proxied VIEW-ONLY
+  // from Silva OS (api/brandon-store.js?resource=content-calendar). Needs env
+  // SILVA_OS_FEED_URL + SILVA_OS_FEED_TOKEN; degrades gracefully. Off for other clients.
+  brandon: { dataSource: "composite", sources: ["supabase", "metaLeadsSheet"], followups: true, dedupe: true, templates: true, actions: true, archive: true, classSuggest: true, followupCadence: true, adsInsights: true, emailsEnabled: true, propertiesEnabled: true, contentEnabled: true, notifications: false },
 };
 
 const serverConfig = CONFIGS[CLIENT];

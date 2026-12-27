@@ -260,6 +260,21 @@ export async function getProperties() {
   }
 }
 
+// ── content calendar (Brandon's posting schedule, proxied VIEW-ONLY from Silva OS) ──
+// GET → { posts:[{id,date,status,platforms,type,caption,thumbnailUrl}], unavailable?:bool }.
+// Any failure → empty + `unavailable` so the Content tab shows a soft notice, never breaks.
+const CONTENT_CALENDAR_URL = "/api/brandon-store?resource=content-calendar";
+export async function getContentCalendar() {
+  try {
+    const res = await fetch(CONTENT_CALENDAR_URL);
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data || !Array.isArray(data.posts)) return { posts: [], unavailable: true };
+    return { posts: data.posts, unavailable: !!data.unavailable, stale: !!data.stale };
+  } catch {
+    return { posts: [], unavailable: true };
+  }
+}
+
 // ── WhatsApp templates (manager UI) ──
 // GET templates → ALL rows (full shape, incl. inactive). Throws on error.
 export async function getWaTemplates() {
