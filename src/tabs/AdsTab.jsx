@@ -1,11 +1,30 @@
 import { useState, useEffect, useMemo, useCallback } from "react";
 import {
-  ResponsiveContainer, ComposedChart, LineChart, Line, Bar, XAxis, YAxis,
-  Tooltip, CartesianGrid, Legend,
+  ResponsiveContainer, ComposedChart, LineChart, Line, Area, Bar, XAxis, YAxis,
+  Tooltip, CartesianGrid, Legend, PieChart, Pie, Cell, ReferenceLine, LabelList,
 } from "recharts";
 import { GOLD } from "../constants";
 import { getAdsInsights } from "../api";
 import useIsMobile from "../useIsMobile";
+import Sparkline from "../components/Sparkline";
+
+// Chart ink that works in both themes (recharts SVG props can't use CSS var()).
+// brandon-dark gets light inks; brandon-light and swplaces get dark inks.
+function chartInk() {
+  const dark = typeof document !== "undefined" && document.documentElement.getAttribute("data-theme") === "brandon-dark";
+  return {
+    dark,
+    grid: dark ? "rgba(255,255,255,0.08)" : "#EFEDE8",
+    tick: dark ? "#8C867C" : "#AAA",
+    muted: dark ? "rgba(201,169,110,0.30)" : "#E7DFCB",
+    track: dark ? "rgba(255,255,255,0.07)" : "#F1EFEA",
+    leads: dark ? "#4FD2E0" : "#2B74D8",   // info / cyan-blue
+    cpl: dark ? "#B79BFF" : "#7C3AED",     // violet
+    tagText: dark ? "#1B1407" : "#FFFFFF",
+  };
+}
+// Donut slice palette (stable multi-accent).
+const SLICE = (dark) => [GOLD, dark ? "#4FD2E0" : "#2B74D8", dark ? "#B79BFF" : "#7C3AED", dark ? "#8BE06A" : "#3F9D3F", dark ? "#F4B64C" : "#B4740B", dark ? "#5FD6C6" : "#0D9488"];
 
 // ── Brandon-only "Ads" page ──────────────────────────────────────────────────
 // Meta Ads creative performance joined with our lead-quality data. English copy
@@ -502,12 +521,150 @@ function Empty({ note }) {
   return <div style={{ padding: "24px 0", textAlign: "center", color: "var(--text-faint, #BBB)", fontSize: 12 }}>{note}</div>;
 }
 
-function Panel({ title, sub, children }) {
+function Panel({ title, sub, children, style }) {
   return (
-    <div style={{ ...card, padding: "16px 18px" }}>
+    <div className="b-glass" style={{ ...card, padding: "16px 18px", ...style }}>
       <p style={{ fontSize: 13, fontWeight: 700, color: "var(--text, #111)", margin: 0 }}>{title}</p>
       {sub && <p style={{ fontSize: 11, color: muted, margin: "2px 0 0" }}>{sub}</p>}
       <div style={{ marginTop: 12 }}>{children}</div>
+    </div>
+  );
+}
+
+// ── Account-level analytics (aggregated from the per-ad series already in the
+// payload — no new fetch). All readable in dark and light via chartInk(). ──
+
+// Spend (gradient area, left axis) & leads (line, right axis) per day.
+function AccountSpendLeads({ daily }) {
+  const data = (daily || []).map((d) => ({ date: d.date.slice(5), spend: d.spend, leads: d.leads }));
+  if (!data.length) return <Empty note="No daily data." />;
+  const ink = chartInk();
+  return (
+    <ResponsiveContainer width="100%" height={210}>
+      <ComposedChart data={data} margin={{ top: 8, right: 4, left: -22, bottom: 0 }}>
+        <defs>
+          <linearGradient id="acctSpend" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={GOLD} stopOpacity={0.35} />
+            <stop offset="100%" stopColor={GOLD} stopOpacity={0} />
+          </linearGradient>
+        </defs>
+        <CartesianGrid strokeDasharray="3 3" stroke={ink.grid} vertical={false} />
+        <XAxis dataKey="date" tick={{ fontSize: 10, fill: ink.tick }} tickLine={false} axisLine={false} />
+        <YAxis yAxisId="l" tick={{ fontSize: 11, fill: ink.tick }} tickLine={false} axisLine={false} />
+        <YAxis yAxisId="r" orientation="right" tick={{ fontSize: 11, fill: ink.tick }} tickLine={false} axisLine={false} allowDecimals={false} />
+        <Tooltip formatter={(v, n) => (n === "Spend" ? fmtEur(v) : v)} />
+        <Legend wrapperStyle={{ fontSize: 11 }} />
+        <Area yAxisId="l" type="monotone" dataKey="spend" name="Spend" stroke={GOLD} strokeWidth={2} fill="url(#acctSpend)" />
+        <Line yAxisId="r" type="monotone" dataKey="leads" name="Leads" stroke={ink.leads} strokeWidth={2.4} dot={{ r: 3, fill: ink.leads, strokeWidth: 0 }} />
+      </ComposedChart>
+    </ResponsiveContainer>
+  );
+}
+
+// Daily cost-per-lead with the period-average reference line.
+function CplTrend({ daily, avg }) {
+  const data = (daily || []).filter((d) => d.cpl != null).map((d) => ({ date: d.date.slice(5), cpl: Math.round(d.cpl * 100) / 100 }));
+  if (!data.length) return <Empty note="No cost-per-lead data." />;
+  const ink = chartInk();
+  return (
+    <ResponsiveContainer width="100%" height={210}>
+      <LineChart data={data} margin={{ top: 8, right: 8, left: -22, bottom: 0 }}>
+        <CartesianGrid strokeDasharray="3 3" stroke={ink.grid} vertical={false} />
+        <XAxis dataKey="date" tick={{ fontSize: 10, fill: ink.tick }} tickLine={false} axisLine={false} />
+        <YAxis tick={{ fontSize: 11, fill: ink.tick }} tickLine={false} axisLine={false} />
+        <Tooltip formatter={(v) => fmtCost(v)} />
+        {avg != null && avg > 0 && (
+          <ReferenceLine y={Math.round(avg * 100) / 100} stroke={GOLD} strokeDasharray="4 4" strokeWidth={1.5}
+            label={{ value: `avg ${fmtCost(avg)}`, position: "insideTopRight", fontSize: 10, fill: ink.tick }} />
+        )}
+        <Line type="monotone" dataKey="cpl" name="Cost / lead" stroke={ink.cpl} strokeWidth={2.4} dot={{ r: 3, fill: ink.cpl, strokeWidth: 0 }} />
+      </LineChart>
+    </ResponsiveContainer>
+  );
+}
+
+// Spend share by platform — donut with rounded caps + a compact legend.
+function PlatformDonut({ platforms }) {
+  const ink = chartInk();
+  const data = (platforms || []).filter((p) => p.spend > 0);
+  if (!data.length) return <Empty note="No placement data." />;
+  const colors = SLICE(ink.dark);
+  const total = data.reduce((s, p) => s + p.spend, 0) || 1;
+  return (
+    <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
+      <div style={{ width: 150, height: 150, flexShrink: 0 }}>
+        <ResponsiveContainer width="100%" height="100%">
+          <PieChart>
+            <Pie data={data} dataKey="spend" nameKey="platform" cx="50%" cy="50%" innerRadius={42} outerRadius={64} paddingAngle={2} cornerRadius={5} stroke="none">
+              {data.map((p, i) => <Cell key={p.platform} fill={colors[i % colors.length]} />)}
+            </Pie>
+            <Tooltip formatter={(v) => fmtEur(v)} />
+          </PieChart>
+        </ResponsiveContainer>
+      </div>
+      <div style={{ flex: 1, minWidth: 130, display: "flex", flexDirection: "column", gap: 6 }}>
+        {data.map((p, i) => (
+          <div key={p.platform} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12 }}>
+            <span style={{ width: 9, height: 9, borderRadius: 3, flexShrink: 0, background: colors[i % colors.length] }} />
+            <span style={{ flex: 1, minWidth: 0, textTransform: "capitalize", color: "var(--text-muted, #333)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p.platform}</span>
+            <span style={{ color: muted, flexShrink: 0, fontVariantNumeric: "tabular-nums" }}>{Math.round((p.spend / total) * 100)}%</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// Leads by hour — rounded bars, the peak highlighted with a value tag (ref style).
+function HourBars({ hours }) {
+  const data = (hours || []).map((h) => ({ hour: String(h.hour).padStart(2, "0"), leads: h.leads }));
+  const hasAny = data.some((d) => d.leads > 0);
+  if (!hasAny) return <Empty note="No hourly data." />;
+  const ink = chartInk();
+  const peak = data.reduce((bi, d, i, arr) => (d.leads > arr[bi].leads ? i : bi), 0);
+  const Tag = (props) => {
+    const { x, y, width, value, index } = props;
+    if (index !== peak || !value) return null;
+    const cx = x + width / 2;
+    return (
+      <g>
+        <rect x={cx - 14} y={y - 20} width={28} height={16} rx={8} fill={GOLD} />
+        <text x={cx} y={y - 8} textAnchor="middle" fontSize={10} fontWeight={700} fill={ink.tagText}>{value}</text>
+      </g>
+    );
+  };
+  return (
+    <ResponsiveContainer width="100%" height={210}>
+      <ComposedChart data={data} margin={{ top: 22, right: 4, left: -24, bottom: 0 }}>
+        <CartesianGrid strokeDasharray="3 3" stroke={ink.grid} vertical={false} />
+        <XAxis dataKey="hour" tick={{ fontSize: 9, fill: ink.tick }} tickLine={false} axisLine={false} interval={2} />
+        <YAxis tick={{ fontSize: 11, fill: ink.tick }} tickLine={false} axisLine={false} allowDecimals={false} />
+        <Tooltip formatter={(v) => `${v} leads`} />
+        <Bar dataKey="leads" name="Leads" radius={[6, 6, 0, 0]}>
+          {data.map((d, i) => <Cell key={i} fill={i === peak ? GOLD : ink.muted} />)}
+          <LabelList dataKey="leads" content={Tag} />
+        </Bar>
+      </ComposedChart>
+    </ResponsiveContainer>
+  );
+}
+
+// Account funnel: impressions → thruplays → clicks → leads → qualified → A.
+function AccountFunnel({ steps }) {
+  const ink = chartInk();
+  const top = Math.max(steps[0]?.[1] || 0, 1);
+  const colors = SLICE(ink.dark);
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 9 }}>
+      {steps.map(([label, v], i) => (
+        <div key={label} style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <span style={{ width: 92, flexShrink: 0, fontSize: 11.5, color: "var(--text-muted, #6B7280)", textAlign: "right" }}>{label}</span>
+          <div style={{ flex: 1, height: 20, background: ink.track, borderRadius: 999, overflow: "hidden", position: "relative" }}>
+            <div style={{ width: `${Math.max((v / top) * 100, v > 0 ? 3 : 0)}%`, height: "100%", background: colors[i % colors.length], borderRadius: 999, transition: "width .3s" }} />
+          </div>
+          <span style={{ width: 54, flexShrink: 0, fontSize: 12, fontWeight: 700, color: "var(--text, #111)", textAlign: "right", fontVariantNumeric: "tabular-nums" }}>{fmtNum(v)}</span>
+        </div>
+      ))}
     </div>
   );
 }
@@ -550,6 +707,7 @@ export default function AdsTab() {
   const [compareIds, setCompareIds] = useState([]);
   const [perfModalKey, setPerfModalKey] = useState(null); // open top-performer modal (PERF_CARDS key)
   const [legendOpen, setLegendOpen] = useState(false);
+  const [chartsOpen, setChartsOpen] = useState(true); // collapsible analytics board
 
   const load = useCallback((preset, { force = false } = {}) => {
     setState((s) => ({ ...s, loading: true, error: null }));
@@ -573,6 +731,42 @@ export default function AdsTab() {
   const ads = useMemo(() => state.data?.ads || [], [state.data]);
   const totals = state.data?.totals || null;
   const benchmarks = state.data?.benchmarks || null;
+
+  // Account-level aggregates for the analytics board — built from each ad's own
+  // daily / platform / hourly series + thruplays (no new fetch).
+  const acct = useMemo(() => {
+    const dayMap = new Map();
+    const platMap = new Map();
+    const hours = Array.from({ length: 24 }, (_, h) => ({ hour: h, impressions: 0, leads: 0 }));
+    let thru = 0;
+    for (const a of ads) {
+      for (const d of a.daily || []) {
+        const e = dayMap.get(d.date) || { date: d.date, spend: 0, leads: 0 };
+        e.spend += d.spend || 0; e.leads += d.leads || 0; dayMap.set(d.date, e);
+      }
+      for (const p of a.platforms || []) {
+        const e = platMap.get(p.platform) || { platform: p.platform, spend: 0, leads: 0 };
+        e.spend += p.spend || 0; e.leads += p.leads || 0; platMap.set(p.platform, e);
+      }
+      for (const h of a.hours || []) {
+        if (hours[h.hour]) { hours[h.hour].impressions += h.impressions || 0; hours[h.hour].leads += h.leads || 0; }
+      }
+      thru += a.thruPlays || 0;
+    }
+    const daily = [...dayMap.values()].sort((a, b) => a.date.localeCompare(b.date))
+      .map((d) => ({ ...d, cpl: d.leads > 0 ? d.spend / d.leads : null }));
+    const platforms = [...platMap.values()].sort((a, b) => b.spend - a.spend);
+    return { daily, platforms, hours, thru };
+  }, [ads]);
+
+  const funnelSteps = useMemo(() => (totals ? [
+    ["Impressions", totals.impressions],
+    ["ThruPlays", acct.thru],
+    ["Clicks", totals.clicks],
+    ["Leads", totals.leads],
+    ["Qualified", totals.qualified],
+    ["A-leads", totals.aLeads],
+  ] : []), [totals, acct.thru]);
 
   const sortedAds = useMemo(() => {
     const col = COLUMNS.find((c) => c.key === sort.key) || COLUMNS[1];
@@ -719,6 +913,27 @@ export default function AdsTab() {
             </div>
           )}
 
+          {/* Analytics board — account-level charts, collapsible. Hidden in compare. */}
+          {!compareMode && (
+            <div style={{ marginBottom: 18 }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: chartsOpen ? 12 : 0 }}>
+                <p style={{ fontSize: 13, fontWeight: 700, color: "var(--text, #111)", margin: 0 }}>Analytics</p>
+                <button onClick={() => setChartsOpen((v) => !v)} style={{ border: "1px solid var(--border, #E5E0D6)", background: "var(--surface-2, white)", cursor: "pointer", borderRadius: 9, padding: "5px 11px", fontSize: 12, color: "var(--text-muted, #555)", fontWeight: 600 }}>
+                  {chartsOpen ? "Charts ▾" : "Charts ▸"}
+                </button>
+              </div>
+              {chartsOpen && (
+                <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr", gap: 12 }}>
+                  <Panel title="Spend & leads per day" sub="spend (area) vs leads (line)"><AccountSpendLeads daily={acct.daily} /></Panel>
+                  <Panel title="Cost per lead" sub="daily, vs period average"><CplTrend daily={acct.daily} avg={totals.cpl} /></Panel>
+                  <Panel title="Spend by platform" sub="share of spend"><PlatformDonut platforms={acct.platforms} /></Panel>
+                  <Panel title="Leads by hour" sub="advertiser time zone · peak highlighted"><HourBars hours={acct.hours} /></Panel>
+                  <Panel title="Funnel" sub="impressions → thruplays → clicks → leads → qualified → A" style={{ gridColumn: isMobile ? "auto" : "1 / -1" }}><AccountFunnel steps={funnelSteps} /></Panel>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Main table */}
           <div style={{ ...card, marginBottom: 18, overflow: "hidden" }}>
             <div style={{ display: "flex", justifyContent: "flex-end", padding: "10px 14px 0" }}>
@@ -756,10 +971,18 @@ export default function AdsTab() {
                           const isAd = c.kind === "ad";
                           let content;
                           if (isAd) {
+                            const leadSeries = (ad.daily || []).map((d) => d.leads || 0);
                             content = (
                               <span style={{ display: "inline-flex", alignItems: "center", gap: 9, maxWidth: "100%" }}>
                                 <Thumb url={ad.thumbnailUrl} name={ad.adName} size={30} hasVideo={hasPlayable(ad)} />
-                                <span style={{ fontWeight: 600, color: "var(--text, #111)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={ad.adName}>{ad.adName || "—"}</span>
+                                <span style={{ display: "inline-flex", flexDirection: "column", minWidth: 0, gap: 2 }}>
+                                  <span style={{ fontWeight: 600, color: "var(--text, #111)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={ad.adName}>{ad.adName || "—"}</span>
+                                  {leadSeries.length > 1 && (
+                                    <span aria-hidden title="Daily leads" style={{ width: 88, height: 15 }}>
+                                      <Sparkline values={leadSeries} color={GOLD} width={88} height={15} strokeWidth={1.4} />
+                                    </span>
+                                  )}
+                                </span>
                               </span>
                             );
                           } else if (c.kind === "two") {
