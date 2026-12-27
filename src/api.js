@@ -165,6 +165,51 @@ export async function removeArchived(leadId) {
   return data;
 }
 
+// ── Emails (segments + broadcast campaigns, brandon-only) ──
+// Served by api/brandon-store.js (?resource=email-*). All degrade gracefully so the
+// Emails tab renders (segments compute client-side) even when the backend is down.
+const EMAIL_CAMPAIGNS_URL = "/api/brandon-store?resource=email-campaigns";
+const EMAIL_SUPPRESSION_URL = "/api/brandon-store?resource=email-suppression";
+const EMAIL_SEND_URL = "/api/brandon-store?resource=email-send";
+
+// GET campaigns → { campaigns:[...], setupNeeded:bool }. Any failure → empty + a
+// soft `unavailable` flag so the UI can show a notice without breaking.
+export async function getEmailCampaigns() {
+  try {
+    const res = await fetch(EMAIL_CAMPAIGNS_URL);
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data) return { campaigns: [], setupNeeded: false, unavailable: true };
+    return { campaigns: Array.isArray(data.campaigns) ? data.campaigns : [], setupNeeded: !!data.setupNeeded };
+  } catch {
+    return { campaigns: [], setupNeeded: false, unavailable: true };
+  }
+}
+
+// GET suppression → array of suppressed lead ids (strings). [] on any failure.
+export async function getEmailSuppression() {
+  try {
+    const res = await fetch(EMAIL_SUPPRESSION_URL);
+    const data = await res.json().catch(() => []);
+    if (!res.ok || !Array.isArray(data)) return [];
+    return data.map((r) => String(r.lead_id)).filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+// POST send → { ok, sent, failed, simulated?, setupNeeded? }. Throws on a clean
+// backend error (message surfaced in the UI).
+export async function sendEmailCampaign(payload) {
+  const res = await fetch(EMAIL_SEND_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
 // ── WhatsApp templates (manager UI) ──
 // GET templates → ALL rows (full shape, incl. inactive). Throws on error.
 export async function getWaTemplates() {

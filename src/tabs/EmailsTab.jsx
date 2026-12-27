@@ -1,0 +1,192 @@
+import { useState, useEffect, useMemo, useCallback } from "react";
+import { GOLD } from "../constants";
+import * as api from "../api";
+import { computeSegments, recipientsForSegment } from "../../api/_adapters/emailSegments";
+import { renderCampaignEmail } from "../../api/_adapters/emailTemplate";
+import CampaignModal from "../components/CampaignModal";
+
+// Brandon-only "Emails" page (Phase 1): audience segments computed from leads, and
+// manual broadcast campaigns sent via Resend with mandatory unsubscribe. Glass style,
+// theme-aware via theme.css tokens. Never rendered for swplaces (emailsEnabled off).
+
+const card = {
+  background: "var(--surface-2, #fff)",
+  border: "1px solid var(--border, #E8E4DC)",
+  borderRadius: 16,
+  boxShadow: "var(--shadow-card, 0 1px 3px rgba(0,0,0,0.05))",
+};
+const muted = "var(--text-muted, #6B6B6B)";
+const faint = "var(--text-faint, #AEAEAE)";
+
+const GROUP_LABELS = { list: "Lists", budget: "By budget", area: "By area" };
+const GROUP_ORDER = ["list", "budget", "area"];
+
+function SegmentCard({ seg, onUse }) {
+  return (
+    <div style={{ ...card, padding: "16px 18px", display: "flex", flexDirection: "column", gap: 10, minWidth: 0 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 10 }}>
+        <span style={{ fontSize: 13.5, fontWeight: 650, color: "var(--text, #111)", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>{seg.name}</span>
+        <span style={{ fontSize: 22, fontWeight: 700, color: "var(--text, #111)", lineHeight: 1 }}>{seg.emailable}</span>
+      </div>
+      <div style={{ fontSize: 11, color: faint, marginTop: -4 }}>emailable {seg.emailable === 1 ? "lead" : "leads"}</div>
+      {seg.breakdown.length > 0 && (
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
+          {seg.breakdown.map((b) => (
+            <span key={b.label} style={{ fontSize: 10.5, color: muted, background: "var(--surface-inset, #F3F1EC)", border: "1px solid var(--border-soft, #ECE8E0)", borderRadius: 20, padding: "2px 8px", whiteSpace: "nowrap" }}>
+              {b.label} · {b.count}
+            </span>
+          ))}
+        </div>
+      )}
+      <button onClick={() => onUse(seg)} disabled={seg.emailable === 0}
+        style={{ marginTop: 2, alignSelf: "flex-start", border: "none", background: "transparent", color: seg.emailable === 0 ? faint : "var(--accent, #8A6D2F)", cursor: seg.emailable === 0 ? "default" : "pointer", fontSize: 12, fontWeight: 600, padding: 0 }}>
+        New campaign →
+      </button>
+    </div>
+  );
+}
+
+function StatusBadge({ status }) {
+  const map = {
+    sent: { bg: "var(--accent-tint, #F3EEE2)", fg: "var(--accent, #8A6D2F)", label: "Sent" },
+    test: { bg: "#FEF3C7", fg: "#92400E", label: "Test sent" },
+    draft: { bg: "var(--surface-inset, #F0F0F0)", fg: muted, label: "Draft" },
+  };
+  const c = map[status] || map.draft;
+  return <span style={{ fontSize: 11, fontWeight: 600, color: c.fg, background: c.bg, borderRadius: 20, padding: "2px 10px" }}>{c.label}</span>;
+}
+
+export default function EmailsTab({ leads = [], suppressedIds }) {
+  const [view, setView] = useState("segments");
+  const [suppressed, setSuppressed] = useState(() => new Set((suppressedIds || []).map(String)));
+  const [campaigns, setCampaigns] = useState([]);
+  const [setupNeeded, setSetupNeeded] = useState(false);
+  const [unavailable, setUnavailable] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [modal, setModal] = useState(null); // { segmentKey } | null
+
+  // Keep in sync if the parent refetches suppression.
+  useEffect(() => { setSuppressed(new Set((suppressedIds || []).map(String))); }, [suppressedIds]);
+
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    const [camp, supp] = await Promise.all([api.getEmailCampaigns(), api.getEmailSuppression()]);
+    setCampaigns(camp.campaigns || []);
+    setSetupNeeded(!!camp.setupNeeded);
+    setUnavailable(!!camp.unavailable);
+    setSuppressed(new Set((supp || []).map(String)));
+    setLoading(false);
+  }, []);
+
+  useEffect(() => { refresh(); }, [refresh]);
+
+  const segments = useMemo(() => computeSegments(leads, suppressed), [leads, suppressed]);
+  const grouped = useMemo(() => {
+    const g = {};
+    for (const s of segments) (g[s.group] ||= []).push(s);
+    return g;
+  }, [segments]);
+
+  const openModal = (seg) => setModal({ segmentKey: seg?.key || "list:all" });
+
+  const onSent = () => {
+    setModal(null);
+    refresh();
+  };
+
+  return (
+    <div>
+      {/* Header + sub-view switch */}
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "center", justifyContent: "space-between", marginBottom: 20 }}>
+        <div>
+          <h1 style={{ fontSize: 20, fontWeight: 700, color: "var(--text, #111)", margin: 0 }}>Emails</h1>
+          <p style={{ fontSize: 13, color: muted, margin: "3px 0 0" }}>Audience segments and property-digest broadcasts.</p>
+        </div>
+        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+          <div style={{ display: "flex", gap: 6, background: "var(--surface-inset, #F2EFE9)", padding: 4, borderRadius: 12 }}>
+            {[["segments", "Segments"], ["campaigns", "Campaigns"]].map(([key, label]) => (
+              <button key={key} onClick={() => setView(key)} style={{
+                border: "none", cursor: "pointer", borderRadius: 9, padding: "7px 15px", fontSize: 13, fontWeight: 600,
+                background: view === key ? "var(--surface-2, #fff)" : "transparent",
+                color: view === key ? "var(--text, #111)" : muted,
+                boxShadow: view === key ? "var(--shadow-card, 0 1px 3px rgba(0,0,0,0.08))" : "none",
+              }}>{label}</button>
+            ))}
+          </div>
+          <button onClick={() => openModal(null)} style={{ border: "none", background: GOLD, color: "#1a1505", cursor: "pointer", borderRadius: 10, padding: "8px 15px", fontSize: 13, fontWeight: 700 }}>+ New campaign</button>
+        </div>
+      </div>
+
+      {unavailable && (
+        <div style={{ ...card, padding: "12px 16px", marginBottom: 16, fontSize: 13, color: muted }}>
+          Couldn't reach the email service — showing live segment counts from your leads. Campaign history and sending will return when the backend is reachable.
+        </div>
+      )}
+      {setupNeeded && !unavailable && (
+        <div style={{ ...card, padding: "12px 16px", marginBottom: 16, fontSize: 13, color: muted, borderColor: "var(--accent-tint-strong, #EADFC2)", background: "var(--accent-tint, #FBF8F1)" }}>
+          <strong style={{ color: "var(--text, #111)" }}>One-time setup:</strong> the email tables aren't created yet. Segments work now; create the tables (SQL in the setup guide) to send campaigns and record history.
+        </div>
+      )}
+
+      {view === "segments" && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 24 }}>
+          {GROUP_ORDER.filter((g) => grouped[g]?.length).map((g) => (
+            <div key={g}>
+              <p style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.6px", color: faint, margin: "0 0 10px" }}>{GROUP_LABELS[g]}</p>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(190px, 1fr))", gap: 12 }}>
+                {grouped[g].map((seg) => <SegmentCard key={seg.key} seg={seg} onUse={openModal} />)}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {view === "campaigns" && (
+        <div>
+          {loading ? (
+            <div style={{ ...card, padding: 40, textAlign: "center", color: muted, fontSize: 14 }}>Loading campaigns…</div>
+          ) : campaigns.length === 0 ? (
+            <div style={{ ...card, padding: "40px 24px", textAlign: "center" }}>
+              <p style={{ fontSize: 15, fontWeight: 600, color: "var(--text, #111)", margin: 0 }}>No campaigns yet</p>
+              <p style={{ fontSize: 13, color: muted, margin: "6px 0 16px" }}>Create your first property-digest broadcast.</p>
+              <button onClick={() => openModal(null)} style={{ border: "none", background: GOLD, color: "#1a1505", cursor: "pointer", borderRadius: 10, padding: "9px 18px", fontSize: 13, fontWeight: 700 }}>+ New campaign</button>
+            </div>
+          ) : (
+            <div style={{ ...card, overflow: "hidden" }}>
+              {campaigns.map((c, i) => (
+                <div key={c.id || i} style={{ display: "flex", alignItems: "center", gap: 12, padding: "14px 18px", borderTop: i === 0 ? "none" : "1px solid var(--border-soft, #EFEBE3)" }}>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: 14, fontWeight: 600, color: "var(--text, #111)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{c.subject || "(no subject)"}</div>
+                    <div style={{ fontSize: 12, color: muted, marginTop: 2 }}>{c.segment_name || c.segment_key} · {fmtDate(c.sent_at || c.created_at)}</div>
+                  </div>
+                  <div style={{ fontSize: 12, color: muted, whiteSpace: "nowrap" }}>{c.sent_count ?? 0}/{c.recipient_count ?? 0} sent</div>
+                  <StatusBadge status={c.status} />
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {modal && (
+        <CampaignModal
+          leads={leads}
+          suppressed={suppressed}
+          initialSegmentKey={modal.segmentKey}
+          segments={segments}
+          onClose={() => setModal(null)}
+          onSent={onSent}
+          recipientsForSegment={recipientsForSegment}
+          renderCampaignEmail={renderCampaignEmail}
+        />
+      )}
+    </div>
+  );
+}
+
+function fmtDate(iso) {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return "—";
+  return d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+}

@@ -33,7 +33,7 @@ const fieldInput = {
 };
 const fieldLabel = { fontSize: 10, color: "var(--text-muted, #888)", textTransform: "uppercase", letterSpacing: "0.5px", margin: "0 0 5px" };
 
-export default function LeadDrawer({ lead, onClose, onUpdate, onDelete, onRequestMeeting, candidates, onMerge, onUnmerge, followup, onLogNoAnswer, onLogNoAnswerEmail, onDeleteAttempt, leadActions, contactLog, onActionCreate, onActionEdit, onActionComplete, onActionDelete, archiveEnabled, isArchived, onArchive, onUnarchive, modal = false, onPrev, onNext, navInfo }) {
+export default function LeadDrawer({ lead, onClose, onUpdate, onDelete, onRequestMeeting, candidates, onMerge, onUnmerge, followup, onLogNoAnswer, onLogNoAnswerEmail, onDeleteAttempt, leadActions, contactLog, onActionCreate, onActionEdit, onActionComplete, onActionDelete, archiveEnabled, isArchived, onArchive, onUnarchive, isUnsubscribed = false, modal = false, onPrev, onNext, navInfo }) {
   // brandon renders the lead as a centered glass modal; every other client keeps
   // the right-side drawer. `modal` is the single gate: when false the markup and
   // styles below are byte-identical to the original drawer. On a phone the modal
@@ -388,7 +388,14 @@ export default function LeadDrawer({ lead, onClose, onUpdate, onDelete, onReques
           <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
             <Avatar name={name} size={48} />
             <div style={{ minWidth: 0 }}>
-              <h2 style={{ fontSize: 17, fontWeight: 700, color: "var(--text, #111)", margin: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{name || t("d_no_name")}</h2>
+              {isUnsubscribed ? (
+                <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+                  <h2 style={{ fontSize: 17, fontWeight: 700, color: "var(--text, #111)", margin: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{name || t("d_no_name")}</h2>
+                  <span title="This lead unsubscribed from emails — excluded from all broadcasts" style={{ flexShrink: 0, fontSize: 10, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.4px", color: "var(--text-muted, #92400E)", background: "var(--surface-inset, #FEF3C7)", border: "1px solid var(--border-soft, #FDE68A)", borderRadius: 20, padding: "2px 8px" }}>Unsubscribed</span>
+                </div>
+              ) : (
+                <h2 style={{ fontSize: 17, fontWeight: 700, color: "var(--text, #111)", margin: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{name || t("d_no_name")}</h2>
+              )}
               <p style={{ fontSize: 12, color: "var(--text-muted, #888)", margin: "3px 0 0" }}>{lead.source}</p>
               {/* Reel origin: if there's a link, the label (or "Ver reel") is the
                   clickable text; otherwise show the label as discreet text. */}

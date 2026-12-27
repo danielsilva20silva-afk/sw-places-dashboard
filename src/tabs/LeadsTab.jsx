@@ -138,7 +138,10 @@ function matchArea(lead, sel) {
   return vals.some((v) => v.includes(selN) || v.includes(openN));
 }
 
-export default function LeadsTab({ leads: allLeads, onOpenLead, onStatusChange, onCreateLead, actionsView, archiveOn, archivedLeads = [], onUnarchive, onApplyClassifications, initialFilters, followupsView }) {
+export default function LeadsTab({ leads: allLeads, onOpenLead, onStatusChange, onCreateLead, actionsView, archiveOn, archivedLeads = [], onUnarchive, onApplyClassifications, initialFilters, followupsView, suppressedIds }) {
+  // Unsubscribed lead ids (emails feature) → a small badge in the row. Empty for
+  // clients without the feature, so their rows are byte-identical.
+  const suppressedSet = suppressedIds instanceof Set ? suppressedIds : new Set((suppressedIds || []).map(String));
   const nextActionFor = (lead) => (actionsView ? (actionsView.get(String(lead.id))?.next || null) : null);
   const suggestOn = hasFeature("classSuggest");
   const suggestFor = (lead) => (suggestOn ? suggestClassification(lead) : null);
@@ -457,6 +460,9 @@ export default function LeadsTab({ leads: allLeads, onOpenLead, onStatusChange, 
                 <ClassificationBadge value={lead.classification} suggested={suggestFor(lead)} />
                 {cleanField(lead.notes) && <span title={cleanField(lead.notes)} style={{ fontSize: 11, color: GOLD }}>📝</span>}
                 <DupBadge lead={lead} />
+                {suppressedSet.has(String(lead.id)) && (
+                  <span title="Unsubscribed from emails" style={{ flexShrink: 0, fontSize: 9, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.3px", color: "var(--text-muted, #92400E)", background: "var(--surface-inset, #FEF3C7)", border: "1px solid var(--border-soft, #FDE68A)", borderRadius: 20, padding: "1px 7px" }}>Unsub</span>
+                )}
               </div>
               <LeadMeta lead={lead} />
             </div>
