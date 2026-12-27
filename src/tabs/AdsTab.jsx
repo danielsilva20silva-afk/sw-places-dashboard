@@ -7,7 +7,7 @@ import { GOLD } from "../constants";
 import { getAdsInsights } from "../api";
 import useIsMobile from "../useIsMobile";
 import Sparkline from "../components/Sparkline";
-import LoadingTransition from "../components/LoadingTransition";
+import LoadingBar from "../components/LoadingBar";
 
 // Chart ink that works in both themes (recharts SVG props can't use CSS var()).
 // brandon-dark gets light inks; brandon-light and swplaces get dark inks.
@@ -882,9 +882,10 @@ export default function AdsTab() {
         </div>
       )}
 
-      {/* Globe loader → content (brandon-only tab). FULL on first load, MINI on re-fetch. */}
+      {/* Slim bar loader → content (brandon-only tab). Centred on first load, small
+          inline bar on re-fetch. The globe splash is reserved for the dashboard. */}
       {!state.error && (
-        <LoadingTransition loading={state.loading} variant={everLoaded.current ? "mini" : "full"} contained>
+        <LoadingBar loading={state.loading} variant={everLoaded.current ? "mini" : "full"} label="Loading ads…">
           {!state.loading && totals && (
         <>
           {/* Top cards */}
@@ -1078,7 +1079,7 @@ export default function AdsTab() {
           )}
         </>
           )}
-        </LoadingTransition>
+        </LoadingBar>
       )}
 
       {/* Overlays */}

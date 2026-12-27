@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import LoadingGlobe from "./LoadingGlobe";
 import usePrefersReducedMotion from "../usePrefersReducedMotion";
+import useRevealProgress from "../useRevealProgress";
 import { useThemeMode, currentTheme } from "../useTheme";
 
 // Orchestrates the brandon globe loader → content transition. While `loading` is
@@ -57,26 +58,12 @@ export default function LoadingTransition({ loading, variant = "full", contained
   const mini = variant === "mini";
   const inline = mini || contained; // render in-flow (absolute) instead of a fixed portal
 
-  const [phase, setPhase] = useState(() => (loading ? "loading" : "done")); // loading | complete | revealing | done
-  const [doneAt, setDoneAt] = useState(loading ? null : 0);
-  const progRef = useRef(loading ? 0 : 100);
-  const [progress, setProgress] = useState(progRef.current);
   const [nums, setNums] = useState({ base: 18548, n2: 84.9 });
 
-  // Ease progress toward ~90% while loading is in flight.
-  useEffect(() => {
-    if (phase !== "loading" || reduced) return;
-    let raf, last = performance.now(), stop = false;
-    const tick = (now) => {
-      if (stop) return;
-      const dt = Math.min(now - last, 120); last = now;
-      progRef.current += (90 - progRef.current) * (1 - Math.exp(-dt / 1100));
-      setProgress(progRef.current);
-      raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-    return () => { stop = true; cancelAnimationFrame(raf); };
-  }, [phase, reduced]);
+  // Smoothed progress + COMPLETE-beat → reveal state machine (shared with the bar
+  // loader). mini skips the beat and exits a touch quicker, matching the old feel.
+  const { phase, progress, pInt, showLoader, showContent, exiting } =
+    useRevealProgress({ loading, reduced, beat: mini ? 0 : 340, exit: mini ? 340 : 560 });
 
   // Animated HUD counters (full only, decorative).
   useEffect(() => {
@@ -89,39 +76,6 @@ export default function LoadingTransition({ loading, variant = "full", contained
     }, 260);
     return () => clearInterval(id);
   }, [mini, phase]);
-
-  // Mark the moment loading finishes (or reset when it re-starts). Everything after
-  // is DERIVED from elapsed-since-doneAt in the loop below, so there are no chained
-  // timeouts to be orphaned by a re-render or React StrictMode's double-invoke.
-  useEffect(() => {
-    if (loading) {
-      if (doneAt !== null) { progRef.current = 0; setProgress(0); setPhase("loading"); setDoneAt(null); }
-    } else if (doneAt === null) {
-      progRef.current = 100; setProgress(100); setDoneAt(performance.now());
-    }
-  }, [loading, doneAt]);
-
-  // Derive phase from time since the load finished: COMPLETE beat → exit → done.
-  useEffect(() => {
-    if (loading || doneAt === null) return;
-    const BEAT = reduced || mini ? 0 : 340;         // COMPLETE hold
-    const EXIT = reduced ? 280 : mini ? 340 : 560;  // fade/scale/blur out
-    let raf = 0, stop = false, lastPh = "";
-    const tick = () => {
-      if (stop) return;
-      const e = performance.now() - doneAt;
-      const ph = e < BEAT ? "complete" : e < BEAT + EXIT ? "revealing" : "done";
-      if (ph !== lastPh) { lastPh = ph; setPhase(ph); }
-      if (ph !== "done") raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-    return () => { stop = true; cancelAnimationFrame(raf); };
-  }, [loading, doneAt, reduced, mini]);
-
-  const showLoader = phase !== "done";
-  const showContent = phase === "revealing" || phase === "done";
-  const exiting = phase === "revealing";
-  const pInt = Math.floor(progress);
 
   const revealCls = showContent && exiting && !reduced ? "b-globe-reveal" : "";
   const content = showContent ? <div className={revealCls}>{children}</div> : null;
