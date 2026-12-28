@@ -198,6 +198,21 @@ export async function getEmailSuppression() {
   }
 }
 
+// GET suppression → the raw rows [{ lead_id, email, created_at }] (the same op the
+// backend already returns in full). The Emails Overview needs created_at to count
+// recent unsubscribes; getEmailSuppression() above keeps returning ids for callers
+// that only need membership. [] on any failure.
+export async function getEmailSuppressionRows() {
+  try {
+    const res = await fetch(EMAIL_SUPPRESSION_URL);
+    const data = await res.json().catch(() => []);
+    if (!res.ok || !Array.isArray(data)) return [];
+    return data;
+  } catch {
+    return [];
+  }
+}
+
 // POST send → { ok, sent, failed, simulated?, setupNeeded? }. Throws on a clean
 // backend error (message surfaced in the UI).
 export async function sendEmailCampaign(payload) {
