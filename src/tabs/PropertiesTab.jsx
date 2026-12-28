@@ -32,10 +32,10 @@ function priceLabel(l) {
 }
 
 function StatusBadge({ l }) {
-  // Private/off-market gets the clearest badge (the task's requirement); exclusive and
-  // under-offer are secondary context badges.
+  // Private (on the site but off the public index) gets the clearest badge; exclusive and
+  // under-offer are secondary context badges. Every card has a live page now.
   const badges = [];
-  if (!l.isPublic) badges.push({ label: "Off-market", bg: "var(--surface-inset, #EEE)", fg: muted, bd: "var(--border, #E0DCD2)" });
+  if (!l.isPublic) badges.push({ label: "Private", bg: "var(--surface-inset, #EEE)", fg: muted, bd: "var(--border, #E0DCD2)" });
   else if (l.status === "under_offer") badges.push({ label: "Under offer", bg: "#FFFBEB", fg: "#92400E", bd: "#FDE68A" });
   if (l.exclusive) badges.push({ label: "Exclusive", bg: "var(--accent-tint, #F3EEE2)", fg: "var(--accent, #8A6D2F)", bd: "var(--accent-tint-strong, #EADFC2)" });
   if (!badges.length) return null;
@@ -119,13 +119,14 @@ export default function PropertiesTab() {
   }, [data, search, area, band, visibility]);
 
   const publicCount = useMemo(() => data.filter((l) => l.isPublic).length, [data]);
+  const privateCount = data.length - publicCount;
 
   return (
     <div>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "center", justifyContent: "space-between", marginBottom: 18 }}>
         <div>
           <h1 style={{ fontSize: 20, fontWeight: 700, color: "var(--text, #111)", margin: 0 }}>Properties</h1>
-          <p style={{ fontSize: 13, color: muted, margin: "3px 0 0" }}>Live listings from Blue Sky Villas{data.length ? ` · ${publicCount} on-market of ${data.length}` : ""}.</p>
+          <p style={{ fontSize: 13, color: muted, margin: "3px 0 0" }}>{data.length ? `${data.length} on the website · ${publicCount} public · ${privateCount} private` : "Live listings from Blue Sky Villas."}</p>
         </div>
       </div>
 
@@ -147,9 +148,9 @@ export default function PropertiesTab() {
           {BANDS.map((b) => <option key={b.key} value={b.key}>{b.label}</option>)}
         </select>
         <select value={visibility} onChange={(e) => setVisibility(e.target.value)} style={{ ...inputStyle, cursor: "pointer", ...selectChevron }}>
-          <option value="all">Public &amp; private</option>
-          <option value="public">On the site</option>
-          <option value="private">Off-market only</option>
+          <option value="all">All</option>
+          <option value="public">Public</option>
+          <option value="private">Private</option>
         </select>
       </div>
 

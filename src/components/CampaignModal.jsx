@@ -37,6 +37,7 @@ export default function CampaignModal({
   const [picker, setPicker] = useState(false); // "Add from listings" panel open
   const [pickerQ, setPickerQ] = useState("");
   const [pickNote, setPickNote] = useState(null); // small inline note for the picker area
+  const [includeUnderOffer, setIncludeUnderOffer] = useState(false); // per-campaign; auto-match opt-in for under-offer public listings
 
   const recipientCount = useMemo(
     () => recipientsForSegment(leads, suppressed, segmentKey, customSegments).length,
@@ -68,8 +69,8 @@ export default function CampaignModal({
     });
   };
   const autoMatch = () => {
-    const matched = autoMatchListings(listings, segmentObj, { limit: 5 });
-    if (!matched.length) { setPickNote(`No public on-market listings match “${segName}”. Add some manually below.`); setPicker(true); return; }
+    const matched = autoMatchListings(listings, segmentObj, { limit: 5, includeUnderOffer });
+    if (!matched.length) { setPickNote(`No public listings match “${segName}”. Add some manually below.`); setPicker(true); return; }
     setProperties(matched.map(listingToCampaignProperty));
     setPickNote(`Added ${matched.length} listing${matched.length === 1 ? "" : "s"} matching “${segName}”. Remove or reorder below.`);
   };
@@ -151,8 +152,14 @@ export default function CampaignModal({
             <div>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6, gap: 8, flexWrap: "wrap" }}>
                 <label style={{ ...labelStyle, margin: 0 }}>Properties ({cleanProps.length})</label>
-                <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
+                <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
                   {listingsOn && <button onClick={autoMatch} style={{ border: "none", background: "transparent", color: "var(--accent, #8A6D2F)", cursor: "pointer", fontSize: 12, fontWeight: 600, padding: 0 }}>Auto-match for segment</button>}
+                  {listingsOn && (
+                    <label title="Let auto-match also pick public listings that are under offer" style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 11.5, fontWeight: 600, color: "var(--text-muted, #6B6B6B)", cursor: "pointer", userSelect: "none" }}>
+                      <input type="checkbox" checked={includeUnderOffer} onChange={(e) => setIncludeUnderOffer(e.target.checked)} style={{ cursor: "pointer", accentColor: "var(--accent, #8A6D2F)", margin: 0 }} />
+                      Include under-offer listings
+                    </label>
+                  )}
                   {listingsOn && <button onClick={() => { setPicker((v) => !v); setPickNote(null); }} style={{ border: "none", background: "transparent", color: "var(--accent, #8A6D2F)", cursor: "pointer", fontSize: 12, fontWeight: 600, padding: 0 }}>{picker ? "Close listings" : "Add from listings"}</button>}
                   <button onClick={addProp} disabled={properties.length >= 5} style={{ border: "none", background: "transparent", color: properties.length >= 5 ? faint : "var(--text-muted, #6B6B6B)", cursor: properties.length >= 5 ? "default" : "pointer", fontSize: 12, fontWeight: 600, padding: 0 }}>+ Manual</button>
                 </div>
@@ -176,7 +183,7 @@ export default function CampaignModal({
                         </div>
                         <div style={{ minWidth: 0, flex: 1 }}>
                           <div style={{ fontSize: 12.5, fontWeight: 600, color: "var(--text, #111)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{l.title}
-                            {!l.isPublic && <span style={{ fontSize: 10, fontWeight: 600, color: muted, marginLeft: 6 }}>· off-market</span>}
+                            {!l.isPublic && <span style={{ fontSize: 10, fontWeight: 600, color: muted, marginLeft: 6 }}>· private</span>}
                             {l.isPublic && l.status === "under_offer" && <span style={{ fontSize: 10, fontWeight: 600, color: "#92400E", marginLeft: 6 }}>· under offer</span>}
                           </div>
                           <div style={{ fontSize: 11, color: muted, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{l.priceOnRequest ? "Price on request" : (l.price != null ? ("€" + l.price.toLocaleString("en-GB")) : "—")} · {l.zona || "—"}</div>

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  normalizeListing, normalizeListings, marketStatus, listingSlug, listingUrl,
+  normalizeListing, normalizeListings, classifyListing, marketStatus, listingSlug, listingUrl,
   listingPhoto, listingArea, segmentTargets, autoMatchListings, listingToCampaignProperty,
   parseOgImage, extractPublishedSlugs, matchPublishedSlug, kebab,
 } from "./listings.js";
@@ -54,8 +54,10 @@ test("normalizeListing produces the dashboard shape with the right budget band",
   assert.equal(l.price, 15750000);
   assert.equal(l.budgetBand, "o5");       // €5M+
   assert.equal(l.area, "qdl");
-  assert.equal(l.status, "on_market");
-  assert.equal(l.isPublic, true);
+  assert.equal(l.status, "on_market");       // CRM context only
+  assert.equal(l.isPublic, false);           // site-based now: classifyListing decides, not estado
+  assert.equal(l.visibility, null);
+  assert.equal(l.onSite, false);
   assert.equal(l.bedrooms, 7);
   assert.equal(normalizeListing(apartmentLeo).budgetBand, "b1_25"); // €1.1M
   assert.equal(normalizeListing(casaCorvus).budgetBand, "u1");      // €820k
@@ -66,7 +68,7 @@ test("normalizeListing handles price-on-request and off-market rows", () => {
   assert.equal(l.price, null);
   assert.equal(l.priceOnRequest, true);
   assert.equal(l.budgetBand, "unknown");
-  assert.equal(l.isPublic, false);        // Prospect
+  assert.equal(l.isPublic, false);        // unclassified until the store probes the site
 });
 
 test("segmentTargets reads band/area from built-in keys and custom conditions", () => {
@@ -85,8 +87,40 @@ test("segmentTargets reads band/area from built-in keys and custom conditions", 
 
 // The store sets siteUrl on listings that matched the published index; simulate that
 // here (all these fixtures are "on the site") so auto-match has candidates.
-const onSite = (l) => ({ ...l, onSite: true, siteUrl: `https://sales.blue-sky-villas.com/property/${l.slug}` });
-const pool = normalizeListings([villaOrion, apartmentLeo, casaCorvus, villaTaurus, villaAries, villaJasmine, sutaya]).map(onSite);
+// ── classification (site-based public/private; the store feeds the probe result) ──
+// PUBLIC = slug in the /properties index. PRIVATE = page exists (non-generic og:image)
+// but absent from the index. NOT-ON-SITE = no live page (store drops these).
+test("classifyListing: in-index → public, off-index page → private, 404 → not on site", () => {
+  const pub = classifyListing(normalizeListing(villaOrion), { slug: "villa-orion", inIndex: true, cover: null });
+  assert.equal(pub.onSite, true);
+  assert.equal(pub.isPublic, true);
+  assert.equal(pub.visibility, "public");
+  assert.equal(pub.siteUrl, "https://sales.blue-sky-villas.com/property/villa-orion");
+
+  // Private: not in the index, but the page exists (a real og:image came back) → links too.
+  const priv = classifyListing(normalizeListing(villaJasmine), { slug: "villa-jasmine", inIndex: false, cover: "https://sales.blue-sky-villas.com/og/vj.jpg" });
+  assert.equal(priv.onSite, true);
+  assert.equal(priv.isPublic, false);
+  assert.equal(priv.visibility, "private");
+  assert.equal(priv.siteUrl, "https://sales.blue-sky-villas.com/property/villa-jasmine");
+  assert.equal(priv.coverPhoto, "https://sales.blue-sky-villas.com/og/vj.jpg"); // cover resolves for private too
+
+  // Not on site: no index entry and no cover (404 / generic og.jpg) → dropped by the store.
+  const none = classifyListing(normalizeListing(sutaya), { slug: "sutaya", inIndex: false, cover: null });
+  assert.equal(none.onSite, false);
+  assert.equal(none.isPublic, false);
+  assert.equal(none.visibility, null);
+  assert.equal(none.siteUrl, null);
+});
+
+// Classified pools: most listings are public (in the index); the prospects are private
+// pages that exist but are off the public index.
+const asPublic = (row) => { const l = normalizeListing(row); return classifyListing(l, { slug: l.slug, inIndex: true, cover: null }); };
+const asPrivate = (row) => { const l = normalizeListing(row); return classifyListing(l, { slug: l.slug, inIndex: false, cover: `https://sales.blue-sky-villas.com/og/${l.slug}.jpg` }); };
+const pool = [
+  ...[villaOrion, apartmentLeo, casaCorvus, villaTaurus, villaAries].map(asPublic),
+  ...[villaJasmine, sutaya].map(asPrivate), // private pages — never auto-matched
+];
 
 test("autoMatch HARD RULE: never returns a listing out of the segment's budget band", () => {
   const got = autoMatchListings(pool, { key: "budget:b1_25" });
@@ -98,42 +132,49 @@ test("autoMatch HARD RULE: never returns a listing out of the segment's budget b
   for (const l of got) assert.equal(l.budgetBand, "b1_25");
 });
 
-test("autoMatch excludes under-offer, off-market, and respects area", () => {
-  // Villa Aries (under_offer, b1_25) must NOT be auto-matched even though in band.
-  assert.ok(!autoMatchListings(pool, { key: "budget:b1_25" }).some((l) => l.code === "BSV-018"));
-  // Prospect (off_market) never auto-matched.
+test("autoMatch is PUBLIC-only: private (off-index) listings are never auto-matched", () => {
+  // Villa Jasmine (private, o5, QDL) has a live page but is off the index → excluded.
   assert.ok(!autoMatchListings(pool, { key: "budget:o5" }).some((l) => l.code === "BSV-055"));
-  // area:qdl → only on-market QDL listings
+  // area:qdl → only PUBLIC QDL listings (Villa Jasmine is private QDL, excluded).
   const qdl = autoMatchListings(pool, { key: "area:qdl" }).map((l) => l.code);
-  assert.deepEqual(qdl, ["BSV-003"]); // Villa Orion is the only on-market QDL
+  assert.deepEqual(qdl, ["BSV-003"]); // Villa Orion is the only public QDL
 });
 
-test("autoMatch never picks a listing with no siteUrl (would be a dead link)", () => {
-  // Same pool but Villa Taurus is off-site (no live page) → excluded even though in band.
-  const mixed = pool.map((l) => l.code === "BSV-016" ? { ...l, onSite: false, siteUrl: null } : l);
-  const codes = autoMatchListings(mixed, { key: "budget:b1_25" }).map((l) => l.code);
-  assert.ok(codes.includes("BSV-002"));  // Apartment Leo still matches (on-site, in band)
-  assert.ok(!codes.includes("BSV-016")); // Villa Taurus excluded — off-site
+test("autoMatch under-offer toggle: excluded by default, opt-in via includeUnderOffer", () => {
+  // Villa Aries (BSV-018) is PUBLIC but under offer, and in band b1_25.
+  const off = autoMatchListings(pool, { key: "budget:b1_25" }).map((l) => l.code);
+  assert.ok(!off.includes("BSV-018"));   // default OFF → under-offer excluded (matches prior behavior)
+  assert.ok(off.includes("BSV-002"));    // normal public still matched
+
+  const on = autoMatchListings(pool, { key: "budget:b1_25" }, { includeUnderOffer: true }).map((l) => l.code);
+  assert.ok(on.includes("BSV-018"));     // opt-in ON → under-offer public listing now eligible
+  assert.ok(on.includes("BSV-002"));     // and the normal public one is still there
+
+  // Private listings are NEVER auto-matched, in either mode.
+  const onO5 = autoMatchListings(pool, { key: "budget:o5" }, { includeUnderOffer: true }).map((l) => l.code);
+  assert.ok(!onO5.includes("BSV-055"));  // Villa Jasmine (private) stays out even with the toggle on
 });
 
-test("autoMatch limit + ordering (price desc), list segment returns any public on-market", () => {
+test("autoMatch limit + ordering (price desc), list segment returns any public listing", () => {
   const all = autoMatchListings(pool, { key: "list:all" }, { limit: 3 });
   assert.equal(all.length, 3);
-  // priced descending
-  assert.ok(all[0].price >= all[1].price && all[1].price >= all[2].price);
-  assert.equal(all[0].code, "BSV-003"); // Villa Orion, the most expensive on-market
+  for (const l of all) assert.equal(l.isPublic, true);   // never a private listing
+  assert.ok(all[0].price >= all[1].price && all[1].price >= all[2].price); // priced descending
+  assert.equal(all[0].code, "BSV-003"); // Villa Orion, the most expensive public listing
 });
 
-test("listingToCampaignProperty maps to the email card shape; link only when on-site", () => {
+test("listingToCampaignProperty maps to the email card shape; private cards carry their link", () => {
   const base = normalizeListing(apartmentLeo);
-  // off-site (no siteUrl) → no link, so the email card renders without the dead CTA
+  // unclassified (no siteUrl) → no link, so the email card renders without a dead CTA
   assert.equal(listingToCampaignProperty(base).link, "");
-  // on-site → the siteUrl carries through as the link
-  const p = listingToCampaignProperty({ ...base, siteUrl: "https://sales.blue-sky-villas.com/property/apartment-leo" });
+  // public → the siteUrl carries through as the link
+  const p = listingToCampaignProperty(asPublic(apartmentLeo));
   assert.equal(p.title, "Apartment Leo");
   assert.equal(p.price, "€1,100,000");
   assert.equal(p.location, "Quarteira");
   assert.equal(p.link, "https://sales.blue-sky-villas.com/property/apartment-leo");
+  // private listings now carry their real page link too (added manually in the composer)
+  assert.equal(listingToCampaignProperty(asPrivate(villaJasmine)).link, "https://sales.blue-sky-villas.com/property/villa-jasmine");
   assert.equal(listingToCampaignProperty(normalizeListing(sutaya)).price, "Price on request");
 });
 
