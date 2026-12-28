@@ -22,6 +22,7 @@ import AdsTab from "../tabs/AdsTab";
 import TemplatesTab from "../tabs/TemplatesTab";
 import EmailsTab from "../tabs/EmailsTab";
 import PropertiesTab from "../tabs/PropertiesTab";
+import ContentTab from "../tabs/ContentTab";
 import NewsletterTab from "../tabs/NewsletterTab";
 import AnaTab from "../tabs/AnaTab";
 import ConversasTab from "../tabs/ConversasTab";
@@ -695,11 +696,11 @@ export default function Dashboard({ onLogout }) {
   // Only tabs whose feature flag is true render (nav + content). shownTab
   // falls back to the first enabled tab if activeTab points at a disabled one
   // (stale state / direct link) instead of rendering it.
-  const ALL_TABS = [["dashboard", "Dashboard"], ["leads", "Leads"], ["ads", "Ads"], ["emails", "Emails"], ["properties", "Properties"], ["templates", "Templates"], ["conversas", "Conversas"], ["recuperar", "Recuperar conversas"], ["newsletter", "Newsletter"], ["ana", "Testar Ana"]];
+  const ALL_TABS = [["dashboard", "Dashboard"], ["leads", "Leads"], ["ads", "Ads"], ["emails", "Emails"], ["properties", "Properties"], ["content", "Content"], ["templates", "Templates"], ["conversas", "Conversas"], ["recuperar", "Recuperar conversas"], ["newsletter", "Newsletter"], ["ana", "Testar Ana"]];
   // A tab key usually IS its feature flag; the "ads" tab is gated by the
   // adsInsights flag, "emails" by emailsEnabled and "properties" by
   // propertiesEnabled (the tab keys stay short so URLs/labels read naturally).
-  const TAB_FEATURE = { ads: "adsInsights", emails: "emailsEnabled", properties: "propertiesEnabled" };
+  const TAB_FEATURE = { ads: "adsInsights", emails: "emailsEnabled", properties: "propertiesEnabled", content: "contentEnabled" };
   const tabFeature = (key) => TAB_FEATURE[key] || key;
   const tabs = ALL_TABS.filter(([key]) => hasFeature(tabFeature(key)));
   const shownTab = hasFeature(tabFeature(activeTab)) ? activeTab : (tabs[0]?.[0] || "dashboard");
@@ -829,6 +830,7 @@ export default function Dashboard({ onLogout }) {
             {shownTab ==="emails" && <EmailsTab leads={activeLeads} suppressedIds={[...emailSuppressedIds]} />}
 
             {shownTab ==="properties" && <PropertiesTab />}
+            {shownTab ==="content" && <ContentTab />}
 
             {shownTab ==="templates" && <TemplatesTab leads={activeLeads} />}
 

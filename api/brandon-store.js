@@ -7,6 +7,7 @@ import { recipientsForSegment, findSegment, makeCustomSegment } from "./_adapter
 import { normalizeListings, parseOgImage, extractPublishedSlugs, matchPublishedSlug, SITE_BASE } from "./_adapters/listings.js";
 import { neon } from "@neondatabase/serverless";
 import { renderCampaignEmail } from "./_adapters/emailTemplate.js";
+import { buildNoteInsert, buildNoteUpdate, noteEmail } from "./_adapters/contentNotes.js";
 import { verifyUnsub, unsubUrl } from "./_emailTokens.js";
 
 /* global process */ // Node serverless runtime; eslint's config only sets browser globals.
@@ -1612,6 +1613,136 @@ async function handleProperties(req, res) {
   }
 }
 
+// ── content calendar (Brandon's posting schedule from Silva OS, VIEW-ONLY proxy) ──
+// GET → { posts:[{id,date,status,platforms,type,caption,thumbnailUrl}], count, cached,
+// fetchedAt } | { posts:[], unavailable:true }. Proxies the Silva OS feed (env
+// SILVA_OS_FEED_URL + SILVA_OS_FEED_TOKEN) with a 15-min warm cache (ads-insights
+// spirit). The feed token stays SERVER-SIDE and never reaches the frontend; `portalUrl`
+// from the feed is dropped (Brandon has no Silva OS access — no portal links in the UI).
+// Degrades gracefully: missing env or an unreachable feed → soft `unavailable` notice.
+const CONTENT_CACHE_TTL_MS = 15 * 60 * 1000;
+const CONTENT_FETCH_TIMEOUT_MS = 8000;
+let contentCache = null; // { at:number, payload } — survives within one warm lambda
+
+// Map a raw feed post to the minimal, safe shape the dashboard renders. Only these
+// fields cross to the frontend; portalUrl and any other feed field are discarded.
+function sanitizeContentPost(p) {
+  const platforms = Array.isArray(p?.platforms) ? p.platforms.map(s).filter(Boolean) : [];
+  const status = s(p?.status).trim().toLowerCase();
+  return {
+    id: s(p?.id),
+    date: s(p?.date).trim() || null,          // ISO date (YYYY-MM-DD…) or null → backlog
+    status: ["scheduled", "published", "failed", "backlog"].includes(status) ? status : "backlog",
+    platforms,
+    type: s(p?.type).trim() || null,
+    caption: s(p?.caption),                   // excerpt only
+    thumbnailUrl: s(p?.thumbnailUrl).trim() || null, // null → UI shows a platform icon
+  };
+}
+
+async function handleContentCalendar(req, res) {
+  if (req.method !== "GET") {
+    res.setHeader("Allow", "GET");
+    return res.status(405).json({ error: "Method not allowed" });
+  }
+  if (contentCache && Date.now() - contentCache.at < CONTENT_CACHE_TTL_MS) {
+    return res.status(200).json({ ...contentCache.payload, cached: true });
+  }
+  const base = process.env.SILVA_OS_FEED_URL;
+  const token = process.env.SILVA_OS_FEED_TOKEN;
+  if (!base || !token) {
+    return res.status(200).json({ posts: [], count: 0, unavailable: true, reason: "not-configured" });
+  }
+  const url = base + (base.includes("?") ? "&" : "?") + "client=brandon";
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), CONTENT_FETCH_TIMEOUT_MS);
+  try {
+    const r = await fetch(url, { headers: { "x-feed-token": token }, signal: ctrl.signal });
+    if (!r.ok) throw new Error(`feed HTTP ${r.status}`);
+    const data = await r.json();
+    const raw = Array.isArray(data) ? data : (Array.isArray(data?.posts) ? data.posts : []);
+    const posts = raw.map(sanitizeContentPost).filter((p) => p.id);
+    const payload = { posts, count: posts.length, fetchedAt: new Date().toISOString() };
+    contentCache = { at: Date.now(), payload };
+    return res.status(200).json({ ...payload, cached: false });
+  } catch (e) {
+    console.error("[content-calendar] feed fetch failed:", e?.message);
+    if (contentCache) return res.status(200).json({ ...contentCache.payload, cached: true, stale: true });
+    return res.status(200).json({ posts: [], count: 0, unavailable: true, reason: "unreachable" });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// ── content notes (Brandon leaves notes/requests on his content calendar) ──
+// GET  → array of notes (newest first). POST { note, post_id?, post_title?, day? } →
+// create + best-effort email Daniel. PATCH { id, status?, reply? } → mark done / reply.
+// Backed by Supabase brandon_content_notes; degrades to [] / setupNeeded until the
+// table exists. brandon-only (contentEnabled gate in the dispatcher).
+const CONTENT_NOTES_TABLE = "brandon_content_notes";
+const CONTENT_NOTE_COLS = "id, post_id, post_title, day, note, reply, status, created_at";
+
+// Best-effort per-note notification to Daniel via the existing Resend path. Never
+// throws and never blocks the note from saving: no key or no recipient → log only.
+async function sendContentNoteEmail(note) {
+  try {
+    const to = s(process.env.CONTENT_NOTES_EMAIL).trim() || s(process.env.NOTIFY_TEST_EMAIL).trim();
+    if (!to) { console.log("[content-notes] no CONTENT_NOTES_EMAIL/NOTIFY_TEST_EMAIL set — skipping email"); return; }
+    const { subject, text } = noteEmail(note);
+    const apiKey = process.env.RESEND_API_KEY;
+    if (!apiKey) { console.log(`[content-notes] SIMULATED email (no RESEND_API_KEY): to ${to}, subject "${subject}"`); return; }
+    const from = process.env.NEWSLETTER_FROM || process.env.NOTIFY_FROM_EMAIL || "Brandon van Riet <onboarding@resend.dev>";
+    const resp = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ from, to: [to], subject, text, html: `<pre style="font:14px/1.5 sans-serif;white-space:pre-wrap;margin:0">${esc(text)}</pre>` }),
+    });
+    if (!resp.ok) console.error(`[content-notes] Resend HTTP ${resp.status}: ${await resp.text().catch(() => "")}`);
+  } catch (e) {
+    console.error("[content-notes] email error:", e?.message);
+  }
+}
+
+// Exported for unit/integration tests (the serverless entry is the default export).
+export async function handleContentNotes(req, res, supabase) {
+  if (req.method === "GET") {
+    const { data, error } = await supabase.from(CONTENT_NOTES_TABLE).select(CONTENT_NOTE_COLS).order("created_at", { ascending: false });
+    if (error) {
+      if (isMissingTable(error)) return res.status(200).json([]);
+      throw new Error(error.message);
+    }
+    return res.status(200).json(data || []);
+  }
+
+  if (req.method === "POST") {
+    const built = buildNoteInsert(req.body ?? {});
+    if (built.error) return res.status(400).json({ error: built.error });
+    const ins = await supabase.from(CONTENT_NOTES_TABLE).insert(built.row).select(CONTENT_NOTE_COLS).maybeSingle();
+    if (ins.error) {
+      if (isMissingTable(ins.error)) return res.status(503).json({ error: "The content-notes table isn't set up yet. Run the setup SQL (api/_emails.sql), then try again.", setupNeeded: true });
+      throw new Error(ins.error.message);
+    }
+    // Email is best-effort — the note is already saved; failure must not fail the request.
+    await sendContentNoteEmail(ins.data || built.row);
+    return res.status(200).json(ins.data || built.row);
+  }
+
+  if (req.method === "PATCH") {
+    const id = s(req.query?.id || (req.body ?? {}).id).trim();
+    if (!id) return res.status(400).json({ error: "Missing note id." });
+    const patch = buildNoteUpdate(req.body ?? {});
+    const upd = await supabase.from(CONTENT_NOTES_TABLE).update(patch).eq("id", id).select(CONTENT_NOTE_COLS).maybeSingle();
+    if (upd.error) {
+      if (isMissingTable(upd.error)) return res.status(503).json({ error: "The content-notes table isn't set up yet.", setupNeeded: true });
+      throw new Error(upd.error.message);
+    }
+    return res.status(200).json(upd.data || { id, ...patch });
+  }
+
+  res.setHeader("Allow", "GET, POST, PATCH");
+  return res.status(405).json({ error: "Method not allowed" });
+}
+
 // ── unsubscribe (public, no auth — the token is the proof) ──
 // GET  ?id=<leadId>&t=<hmac> → verify, suppress, show a branded "unsubscribed" page.
 // POST (same params) → RFC 8058 one-click; suppress and return 200 (no body needed).
@@ -1727,9 +1858,14 @@ export default async function handler(req, res) {
   if (resource === "properties" && !serverConfig.propertiesEnabled) {
     return res.status(403).json({ error: "Properties aren't available for this client." });
   }
-  const KNOWN = ["links", "templates", "greetings", "actions", "archive", "ads-insights", "meta-pull", "email-campaigns", "email-suppression", "email-send", "email-segments", "properties"];
+  // Content calendar (Silva OS posting feed, VIEW-ONLY proxy) and content notes
+  // (Brandon's notes/requests on it) — both brandon-only.
+  if ((resource === "content-calendar" || resource === "content-notes") && !serverConfig.contentEnabled) {
+    return res.status(403).json({ error: "The content calendar isn't available for this client." });
+  }
+  const KNOWN = ["links", "templates", "greetings", "actions", "archive", "ads-insights", "meta-pull", "email-campaigns", "email-suppression", "email-send", "email-segments", "properties", "content-calendar", "content-notes"];
   if (!KNOWN.includes(resource)) {
-    return res.status(400).json({ error: "resource inválido (usa 'links', 'templates', 'greetings', 'actions', 'archive', 'ads-insights', 'meta-pull', 'email-campaigns', 'email-suppression', 'email-send', 'email-segments', 'properties' ou 'unsubscribe')." });
+    return res.status(400).json({ error: "resource inválido (usa 'links', 'templates', 'greetings', 'actions', 'archive', 'ads-insights', 'meta-pull', 'email-campaigns', 'email-suppression', 'email-send', 'email-segments', 'properties', 'content-calendar', 'content-notes' ou 'unsubscribe')." });
   }
 
   // Properties reads the external Neon DB, not Supabase — route it before the Supabase
@@ -1740,6 +1876,17 @@ export default async function handler(req, res) {
     } catch (err) {
       console.error("brandon-store [properties] error:", err?.message || err);
       return res.status(200).json({ properties: [], count: 0, unavailable: true, reason: "error" });
+    }
+  }
+
+  // Content calendar proxies an external HTTP feed (Silva OS), not Supabase — route it
+  // before the Supabase check so it works independently and degrades on its own.
+  if (resource === "content-calendar") {
+    try {
+      return await handleContentCalendar(req, res);
+    } catch (err) {
+      console.error("brandon-store [content-calendar] error:", err?.message || err);
+      return res.status(200).json({ posts: [], count: 0, unavailable: true, reason: "error" });
     }
   }
 
@@ -1760,6 +1907,7 @@ export default async function handler(req, res) {
     if (resource === "email-suppression") return await handleEmailSuppression(req, res, ctx.supabase);
     if (resource === "email-send") return await handleEmailSend(req, res, ctx.supabase);
     if (resource === "email-segments") return await handleEmailSegments(req, res, ctx.supabase);
+    if (resource === "content-notes") return await handleContentNotes(req, res, ctx.supabase);
     return await handleTemplates(req, res, ctx.supabase);
   } catch (err) {
     if (err?.expose) return res.status(err.status).json({ error: err.message });

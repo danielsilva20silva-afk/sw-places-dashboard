@@ -1,0 +1,560 @@
+import { useState, useEffect, useMemo, useCallback } from "react";
+import * as api from "../api";
+import LoadingBar from "../components/LoadingBar";
+import { GOLD } from "../constants";
+import { ymd, addMonths, startOfWeekMon, addDays } from "../calendarUtils";
+
+// Brandon-only "Content" page: a VIEW-ONLY month calendar of Brandon's posting
+// schedule, proxied from Silva OS (api/brandon-store.js?resource=content-calendar).
+// Brandon has no Silva OS access, so there are NO links to the portal anywhere here.
+// Brandon can leave notes/requests on posts, days, or in general; Daniel gets an
+// email per note (api?resource=content-notes) and marks them done. English UI, glass
+// style, theme-aware, usable down to 390px. Never rendered for swplaces.
+
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]; // Monday-first, matches startOfWeekMon
+
+// Status → accent colour + soft background + label. Theme tokens with literal
+// fallbacks so dark and light both read well and swplaces is never affected.
+const STATUS = {
+  scheduled: { color: GOLD, bg: GOLD + "22", border: GOLD + "55", label: "Scheduled" },
+  published: { color: "var(--ok, #3F9D3F)", bg: "var(--ok-bg, rgba(74,222,128,0.16))", border: "var(--ok-border, rgba(34,197,94,0.30))", label: "Published" },
+  failed: { color: "var(--danger, #DC2626)", bg: "var(--danger-bg, rgba(244,63,94,0.10))", border: "var(--danger-border, rgba(244,63,94,0.28))", label: "Failed" },
+  backlog: { color: "var(--text-muted, #6B7280)", bg: "var(--surface-2, #F3F4F6)", border: "var(--border, #E5E5E5)", label: "In preparation" },
+};
+const statusOf = (p) => STATUS[p?.status] || STATUS.backlog;
+
+// Note status colours: open = gold, done = green (reuses the published green token).
+const NOTE_OPEN = GOLD;
+const NOTE_DONE = "var(--ok, #3F9D3F)";
+
+const card = {
+  background: "var(--surface, #fff)",
+  border: "1px solid var(--border, #EBEBEB)",
+  borderRadius: 16,
+  boxShadow: "var(--shadow-card, 0 1px 3px rgba(0,0,0,0.05))",
+};
+const muted = "var(--text-muted, #6B6B6B)";
+const faint = "var(--text-faint, #AEAEAE)";
+const inputStyle = {
+  boxSizing: "border-box", width: "100%", border: "1px solid var(--border, #E0DCD2)", borderRadius: 10,
+  padding: "8px 10px", fontSize: 13, outline: "none", color: "var(--text, #111)",
+  background: "var(--surface-2, #fff)", fontFamily: "inherit", resize: "vertical",
+};
+const primaryBtn = (extra) => ({ background: GOLD, color: "#000", border: "none", borderRadius: 8, padding: "7px 13px", fontSize: 13, fontWeight: 700, cursor: "pointer", ...extra });
+const ghostBtn = (extra) => ({ border: "1px solid var(--border, #E5E5E5)", background: "var(--surface-2, white)", borderRadius: 8, padding: "6px 10px", fontSize: 13, cursor: "pointer", color: muted, ...extra });
+
+function useIsMobile(bp = 720) {
+  const [m, setM] = useState(() => typeof window !== "undefined" && window.matchMedia(`(max-width:${bp}px)`).matches);
+  useEffect(() => {
+    const mq = window.matchMedia(`(max-width:${bp}px)`);
+    const h = (e) => setM(e.matches);
+    mq.addEventListener("change", h);
+    return () => mq.removeEventListener("change", h);
+  }, [bp]);
+  return m;
+}
+
+// The logged-in dashboard user. Daniel is the admin who receives the note emails and
+// marks them done; Brandon (and anyone else) can create notes but not resolve them.
+function readIsAdmin() {
+  try {
+    const u = JSON.parse(localStorage.getItem("sw_places_user") || "null");
+    return (u?.name || "").trim().toLowerCase() === "daniel";
+  } catch { return false; }
+}
+
+// ── small shared bits ────────────────────────────────────────────────────────
+const PLATFORM_ABBR = {
+  instagram: "IG", facebook: "FB", "facebook_page": "FB", tiktok: "TT", youtube: "YT",
+  linkedin: "in", twitter: "X", x: "X", pinterest: "P", threads: "Th", whatsapp: "WA", blog: "Bl", website: "W",
+};
+function platformAbbr(name) {
+  const key = String(name || "").toLowerCase().trim();
+  return PLATFORM_ABBR[key] || (key ? key[0].toUpperCase() + (key[1] || "") : "•");
+}
+function PlatformBadge({ name, color, size = 16 }) {
+  return (
+    <span title={name} style={{
+      display: "inline-flex", alignItems: "center", justifyContent: "center",
+      minWidth: size, height: size, padding: "0 3px", borderRadius: 4,
+      fontSize: size <= 16 ? 9 : 10, fontWeight: 800, lineHeight: 1,
+      color, border: `1px solid ${color}`, background: "transparent", letterSpacing: 0.2,
+    }}>{platformAbbr(name)}</span>
+  );
+}
+function StatusDot({ status, size = 7 }) {
+  return <span style={{ width: size, height: size, borderRadius: "50%", background: statusOf({ status }).color, display: "inline-block", flex: "none" }} />;
+}
+function StatusBadge({ status }) {
+  const st = statusOf({ status });
+  return (
+    <span style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "2px 8px", borderRadius: 999, fontSize: 11, fontWeight: 700, color: st.color, background: st.bg, border: `1px solid ${st.border}` }}>
+      <StatusDot status={status} size={6} />{st.label}
+    </span>
+  );
+}
+
+// A note "pin" dot — gold when any note is open, green when all are done. null = none.
+function noteDot(notes) {
+  if (!notes || notes.length === 0) return null;
+  return notes.some((n) => n.status !== "done") ? NOTE_OPEN : NOTE_DONE;
+}
+function NoteBadge({ notes, size = 8 }) {
+  const color = noteDot(notes);
+  if (!color) return null;
+  const open = notes.filter((n) => n.status !== "done").length;
+  return (
+    <span title={open ? `${open} open note${open > 1 ? "s" : ""}` : "notes (all done)"}
+      style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", minWidth: size + 6, height: size + 6, padding: "0 3px", borderRadius: 999, background: color, color: "#000", fontSize: 9, fontWeight: 800, lineHeight: 1, flex: "none" }}>
+      {notes.length > 1 ? notes.length : ""}
+    </span>
+  );
+}
+
+// ── note composer + items ─────────────────────────────────────────────────────
+function NoteComposer({ placeholder, onSubmit, compact }) {
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const send = async () => {
+    const t = text.trim();
+    if (!t || busy) return;
+    setBusy(true); setErr("");
+    try { await onSubmit(t); setText(""); }
+    catch (e) { setErr(e?.message || "Couldn't save the note."); }
+    finally { setBusy(false); }
+  };
+  return (
+    <div>
+      <textarea value={text} onChange={(e) => setText(e.target.value)} rows={compact ? 2 : 3}
+        placeholder={placeholder || "Add a note…"} style={inputStyle} />
+      {err && <p style={{ color: "var(--danger, #DC2626)", fontSize: 12, margin: "4px 0 0" }}>{err}</p>}
+      <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 6 }}>
+        <button onClick={send} disabled={busy || !text.trim()} style={primaryBtn({ opacity: busy || !text.trim() ? 0.5 : 1, cursor: busy || !text.trim() ? "default" : "pointer" })}>
+          {busy ? "Sending…" : "Send"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function noteScopeLabel(n) {
+  if (n.post_title) return n.post_title;
+  if (n.post_id) return `Post ${n.post_id}`;
+  if (n.day) return `Day ${String(n.day).slice(0, 10)}`;
+  return "General";
+}
+
+function NoteItem({ note, isAdmin, onUpdate, showContext }) {
+  const [reply, setReply] = useState(note.reply || "");
+  const [busy, setBusy] = useState(false);
+  const open = note.status !== "done";
+  const color = open ? NOTE_OPEN : NOTE_DONE;
+  const act = async (status) => {
+    setBusy(true);
+    try { await onUpdate(note.id, status, reply.trim() || null); }
+    finally { setBusy(false); }
+  };
+  const when = note.created_at ? new Date(note.created_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
+  return (
+    <div style={{ background: "var(--surface-2, #F8F7F4)", border: "1px solid var(--border, #EBEBEB)", borderLeft: `3px solid ${color}`, borderRadius: 10, padding: "9px 11px" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 4 }}>
+        <span style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "1px 7px", borderRadius: 999, fontSize: 10.5, fontWeight: 700, color, border: `1px solid ${color}`, background: "transparent" }}>
+          <span style={{ width: 6, height: 6, borderRadius: "50%", background: color }} />{open ? "Open" : "Done"}
+        </span>
+        {showContext && <span style={{ fontSize: 11, color: muted, fontWeight: 600 }}>{noteScopeLabel(note)}</span>}
+        {when && <span style={{ fontSize: 11, color: faint, marginLeft: "auto" }}>{when}</span>}
+      </div>
+      <p style={{ fontSize: 13, lineHeight: 1.45, color: "var(--text, #111)", margin: 0, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{note.note}</p>
+      {note.reply && (
+        <p style={{ fontSize: 12.5, lineHeight: 1.45, color: muted, margin: "6px 0 0", paddingLeft: 8, borderLeft: `2px solid var(--border, #E5E5E5)` }}>
+          <b style={{ color: "var(--text, #333)" }}>Reply:</b> {note.reply}
+        </p>
+      )}
+      {isAdmin && open && (
+        <div style={{ marginTop: 8 }}>
+          <input value={reply} onChange={(e) => setReply(e.target.value)} placeholder="Optional reply…" style={{ ...inputStyle, padding: "6px 9px" }} />
+          <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 6 }}>
+            <button onClick={() => act("done")} disabled={busy} style={primaryBtn({ background: NOTE_DONE, color: "#fff", opacity: busy ? 0.5 : 1 })}>{busy ? "Saving…" : "Mark done"}</button>
+          </div>
+        </div>
+      )}
+      {isAdmin && !open && (
+        <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 6 }}>
+          <button onClick={() => act("open")} disabled={busy} style={ghostBtn({ fontSize: 12 })}>Reopen</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// List of scoped notes + a composer. Used in the post popover, day popover, the
+// general-note modal and (list only) the all-notes panel.
+function NotesSection({ title, notes, scope, isAdmin, onCreate, onUpdate, showContext }) {
+  return (
+    <div>
+      {title && <h3 style={{ fontSize: 13, fontWeight: 700, color: "var(--text, #111)", margin: "0 0 8px" }}>{title}</h3>}
+      {notes.length > 0 && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 10 }}>
+          {notes.map((n) => <NoteItem key={n.id} note={n} isAdmin={isAdmin} onUpdate={onUpdate} showContext={showContext} />)}
+        </div>
+      )}
+      {onCreate && <NoteComposer placeholder="Add a note or request…" compact onSubmit={(text) => onCreate({ ...scope, note: text })} />}
+    </div>
+  );
+}
+
+// ── modal shell (centred card + backdrop; works at every width) ──
+function ModalShell({ children, onClose, width = 420 }) {
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  return (
+    <div onClick={onClose} role="presentation" style={{ position: "fixed", inset: 0, background: "rgba(10,10,10,0.45)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16, zIndex: 1000 }}>
+      <div onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" style={{ ...card, width: `min(${width}px, 100%)`, maxHeight: "88vh", overflow: "auto", padding: 0 }}>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+// ── post detail popover (thumbnail + meta + notes) ──
+function PostPopover({ post, notes, isAdmin, onCreate, onUpdate, onClose }) {
+  if (!post) return null;
+  const st = statusOf(post);
+  const dateLabel = post.date ? new Date(post.date.slice(0, 10) + "T00:00:00").toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric" }) : "Not scheduled";
+  const scoped = notes.filter((n) => n.post_id === post.id);
+  return (
+    <ModalShell onClose={onClose}>
+      <div style={{ position: "relative", width: "100%", aspectRatio: "1.6", background: "var(--surface-2, #F3F4F6)", borderTopLeftRadius: 16, borderTopRightRadius: 16, overflow: "hidden", display: "flex", alignItems: "center", justifyContent: "center" }}>
+        {post.thumbnailUrl
+          ? <img src={post.thumbnailUrl} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} onError={(e) => { e.currentTarget.style.display = "none"; }} />
+          : <div style={{ display: "flex", gap: 6 }}>{(post.platforms.length ? post.platforms : ["post"]).map((p, i) => <PlatformBadge key={i} name={p} color={muted} size={22} />)}</div>}
+        <div style={{ position: "absolute", top: 10, right: 10 }}><StatusBadge status={post.status} /></div>
+      </div>
+      <div style={{ padding: 16 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
+          {post.platforms.map((p, i) => <PlatformBadge key={i} name={p} color={st.color} size={18} />)}
+          {post.type && <span style={{ fontSize: 11, fontWeight: 700, color: muted, textTransform: "uppercase", letterSpacing: 0.4 }}>{post.type}</span>}
+        </div>
+        <p style={{ fontSize: 12, color: faint, margin: "0 0 8px" }}>{dateLabel}</p>
+        <p style={{ fontSize: 14, lineHeight: 1.5, color: "var(--text, #111)", margin: "0 0 16px", whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
+          {post.caption || <span style={{ color: faint, fontStyle: "italic" }}>No caption yet.</span>}
+        </p>
+        <div style={{ borderTop: "1px solid var(--border-soft, #F0F0F0)", paddingTop: 12 }}>
+          <NotesSection title={`Notes${scoped.length ? ` (${scoped.length})` : ""}`} notes={scoped} scope={{ post_id: post.id, post_title: post.caption || null }} isAdmin={isAdmin} onCreate={onCreate} onUpdate={onUpdate} />
+        </div>
+      </div>
+      <div style={{ padding: "0 16px 16px", textAlign: "right" }}>
+        <button onClick={onClose} style={ghostBtn()}>Close</button>
+      </div>
+    </ModalShell>
+  );
+}
+
+// ── day popover (posts of the day + day notes) ──
+function DayPopover({ dayKey, posts, notes, isAdmin, onCreate, onUpdate, onOpenPost, onClose }) {
+  const d = new Date(dayKey + "T00:00:00");
+  const scoped = notes.filter((n) => n.day && String(n.day).slice(0, 10) === dayKey);
+  return (
+    <ModalShell onClose={onClose}>
+      <div style={{ padding: 16 }}>
+        <p style={{ fontSize: 15, fontWeight: 700, color: "var(--text, #111)", margin: "0 0 12px" }}>{d.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}</p>
+        {posts.length > 0 && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 14 }}>
+            {posts.map((p) => <PostRow key={p.id} post={p} notes={notes} onClick={() => onOpenPost(p)} />)}
+          </div>
+        )}
+        <div style={{ borderTop: posts.length ? "1px solid var(--border-soft, #F0F0F0)" : "none", paddingTop: posts.length ? 12 : 0 }}>
+          <NotesSection title="Note for this day" notes={scoped} scope={{ day: dayKey }} isAdmin={isAdmin} onCreate={onCreate} onUpdate={onUpdate} />
+        </div>
+      </div>
+      <div style={{ padding: "0 16px 16px", textAlign: "right" }}>
+        <button onClick={onClose} style={ghostBtn()}>Close</button>
+      </div>
+    </ModalShell>
+  );
+}
+
+// ── calendar chips / rows ──
+function PostChip({ post, notes, onClick }) {
+  const st = statusOf(post);
+  const label = post.platforms.length ? post.platforms.map(platformAbbr).join(" ") : (post.type || "Post");
+  const scoped = notes.filter((n) => n.post_id === post.id);
+  return (
+    <div onClick={(e) => { e.stopPropagation(); onClick(post); }} title={post.caption || label}
+      style={{ display: "flex", alignItems: "center", gap: 5, background: st.bg, border: `1px solid ${st.border}`, borderLeft: `3px solid ${st.color}`, borderRadius: 5, padding: "2px 5px", fontSize: 11, lineHeight: 1.3, cursor: "pointer", overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis", marginBottom: 2, color: "var(--text, #222)" }}>
+      <StatusDot status={post.status} size={6} />
+      <span style={{ overflow: "hidden", textOverflow: "ellipsis", flex: 1 }}>{label}</span>
+      <NoteBadge notes={scoped} />
+    </div>
+  );
+}
+
+function PostRow({ post, notes, onClick }) {
+  const st = statusOf(post);
+  const scoped = notes ? notes.filter((n) => n.post_id === post.id) : [];
+  return (
+    <div onClick={() => onClick(post)} style={{ display: "flex", gap: 10, alignItems: "center", minWidth: 0, padding: "9px 11px", background: "var(--surface-2, #F8F7F4)", border: "1px solid var(--border, #EBEBEB)", borderLeft: `3px solid ${st.color}`, borderRadius: 10, cursor: "pointer" }}>
+      <div style={{ width: 42, height: 42, borderRadius: 8, flex: "none", background: "var(--surface-3, #ECECEC)", overflow: "hidden", display: "flex", alignItems: "center", justifyContent: "center" }}>
+        {post.thumbnailUrl
+          ? <img src={post.thumbnailUrl} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} onError={(e) => { e.currentTarget.style.display = "none"; }} />
+          : <PlatformBadge name={post.platforms[0] || "post"} color={muted} size={18} />}
+      </div>
+      <div style={{ minWidth: 0, flex: 1 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 2 }}>
+          {post.platforms.slice(0, 3).map((p, i) => <PlatformBadge key={i} name={p} color={st.color} size={15} />)}
+          {post.type && <span style={{ fontSize: 10, fontWeight: 700, color: faint, textTransform: "uppercase", letterSpacing: 0.3 }}>{post.type}</span>}
+        </div>
+        <p style={{ fontSize: 13, color: "var(--text, #111)", margin: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{post.caption || "No caption yet."}</p>
+      </div>
+      <NoteBadge notes={scoped} />
+      <StatusDot status={post.status} />
+    </div>
+  );
+}
+
+// ── desktop month grid ──
+function MonthGrid({ anchor, byDay, notesByDay, notes, todayKey, onPost, onDay }) {
+  const first = new Date(anchor.getFullYear(), anchor.getMonth(), 1);
+  const gridStart = startOfWeekMon(first);
+  const cells = Array.from({ length: 42 }, (_, i) => addDays(gridStart, i));
+  const month = anchor.getMonth();
+  return (
+    <div style={{ ...card, padding: 16 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(7,1fr)", gap: 4, marginBottom: 6 }}>
+        {WEEKDAYS.map((d) => <div key={d} style={{ fontSize: 11, color: faint, fontWeight: 700, textAlign: "center" }}>{d}</div>)}
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(7,1fr)", gap: 4 }}>
+        {cells.map((d, i) => {
+          const key = ymd(d);
+          const posts = byDay[key] || [];
+          const dayNotes = notesByDay[key] || [];
+          const inMonth = d.getMonth() === month;
+          const isToday = key === todayKey;
+          return (
+            <div key={i} onClick={() => onDay(key)} title="Open day / add a note"
+              style={{ minHeight: 98, border: "1px solid var(--border-soft, #F0F0F0)", borderRadius: 8, padding: 5, background: inMonth ? "var(--surface, white)" : "var(--surface-2, #FAFAF9)", overflow: "hidden", cursor: "pointer" }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 2 }}>
+                <NoteBadge notes={dayNotes} />
+                <span style={{ fontSize: 12, fontWeight: isToday ? 700 : 500, color: isToday ? "var(--btn-primary-text, white)" : inMonth ? "var(--text-muted, #333)" : faint, background: isToday ? "var(--btn-primary-bg, #111)" : "transparent", borderRadius: "50%", width: 20, height: 20, display: "flex", alignItems: "center", justifyContent: "center", marginLeft: "auto" }}>{d.getDate()}</span>
+              </div>
+              {posts.slice(0, 3).map((p) => <PostChip key={p.id} post={p} notes={notes} onClick={onPost} />)}
+              {posts.length > 3 && <div style={{ fontSize: 10, color: muted, fontWeight: 600, paddingLeft: 2 }}>+{posts.length - 3} more</div>}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+// ── mobile month grid + day agenda ──
+function MobileMonth({ anchor, byDay, notesByDay, notes, todayKey, selectedDay, setSelectedDay, isAdmin, onPost, onCreate, onUpdate }) {
+  const first = new Date(anchor.getFullYear(), anchor.getMonth(), 1);
+  const gridStart = startOfWeekMon(first);
+  const cells = Array.from({ length: 42 }, (_, i) => addDays(gridStart, i));
+  const month = anchor.getMonth();
+  const dayPosts = byDay[selectedDay] || [];
+  const dayNotes = (notesByDay[selectedDay] || []);
+  const selDate = new Date(selectedDay + "T00:00:00");
+  return (
+    <div style={{ ...card, padding: 14 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(7,1fr)", gap: 2, marginBottom: 4 }}>
+        {WEEKDAYS.map((d) => <div key={d} style={{ fontSize: 10, color: faint, fontWeight: 700, textAlign: "center" }}>{d[0]}</div>)}
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(7,1fr)", gap: 2 }}>
+        {cells.map((d, i) => {
+          const key = ymd(d);
+          const posts = byDay[key] || [];
+          const inMonth = d.getMonth() === month;
+          const isToday = key === todayKey;
+          const isSel = key === selectedDay;
+          const hasNotes = (notesByDay[key] || []).length > 0;
+          const dots = posts.slice(0, 3);
+          return (
+            <div key={i} onClick={() => setSelectedDay(key)} style={{ aspectRatio: "1", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", borderRadius: 8, cursor: "pointer", background: isSel ? "var(--surface-2, #F0EDE6)" : "transparent", position: "relative" }}>
+              {hasNotes && <span style={{ position: "absolute", top: 4, right: 6, width: 6, height: 6, borderRadius: "50%", background: noteDot(notesByDay[key]) }} />}
+              <span style={{ fontSize: 13, fontWeight: isToday ? 700 : 500, color: isToday ? "var(--btn-primary-text, white)" : inMonth ? "var(--text-muted, #333)" : "var(--text-ghost, #CCC)", background: isToday ? "var(--btn-primary-bg, #111)" : "transparent", borderRadius: "50%", width: 24, height: 24, display: "flex", alignItems: "center", justifyContent: "center" }}>{d.getDate()}</span>
+              {dots.length > 0 && <span style={{ display: "flex", gap: 2, marginTop: 2, position: "absolute", bottom: 3 }}>{dots.map((p, j) => <StatusDot key={j} status={p.status} size={5} />)}</span>}
+            </div>
+          );
+        })}
+      </div>
+      <div style={{ marginTop: 14, borderTop: "1px solid var(--border-soft, #F0F0F0)", paddingTop: 12 }}>
+        <p style={{ fontSize: 13, fontWeight: 700, color: "var(--text, #111)", margin: "0 0 10px" }}>{selDate.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" })}</p>
+        {dayPosts.length > 0 && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 12 }}>
+            {dayPosts.map((p) => <PostRow key={p.id} post={p} notes={notes} onClick={onPost} />)}
+          </div>
+        )}
+        <NotesSection title="Note for this day" notes={dayNotes} scope={{ day: selectedDay }} isAdmin={isAdmin} onCreate={onCreate} onUpdate={onUpdate} />
+      </div>
+    </div>
+  );
+}
+
+// ── all-notes panel (collapsible) ──
+function NotesPanel({ notes, isAdmin, onUpdate }) {
+  const [open, setOpen] = useState(false);
+  const openCount = notes.filter((n) => n.status !== "done").length;
+  return (
+    <div style={{ marginBottom: 16 }}>
+      <button onClick={() => setOpen((o) => !o)} style={ghostBtn({ display: "inline-flex", alignItems: "center", gap: 7, fontWeight: 600 })}>
+        <span style={{ width: 8, height: 8, borderRadius: "50%", background: openCount ? NOTE_OPEN : (notes.length ? NOTE_DONE : "var(--border, #CCC)") }} />
+        Notes ({openCount} open){notes.length ? ` · ${notes.length} total` : ""}
+        <span style={{ color: faint }}>{open ? "▲" : "▼"}</span>
+      </button>
+      {open && (
+        <div style={{ ...card, padding: 14, marginTop: 10 }}>
+          {notes.length === 0 ? (
+            <p style={{ fontSize: 13, color: faint, textAlign: "center", padding: "12px 0", margin: 0 }}>No notes yet. Leave one on a post, a day, or as a general note.</p>
+          ) : (
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: 10 }}>
+              {notes.map((n) => <NoteItem key={n.id} note={n} isAdmin={isAdmin} onUpdate={onUpdate} showContext />)}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default function ContentTab() {
+  const isMobile = useIsMobile();
+  const isAdmin = useMemo(() => readIsAdmin(), []);
+  const [posts, setPosts] = useState([]);
+  const [notes, setNotes] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [everLoaded, setEverLoaded] = useState(false);
+  const [unavailable, setUnavailable] = useState(false);
+  const [anchor, setAnchor] = useState(() => new Date());
+  const [selectedDay, setSelectedDay] = useState(() => ymd(new Date()));
+  const [selectedPost, setSelectedPost] = useState(null); // post popover (desktop)
+  const [selectedDayKey, setSelectedDayKey] = useState(null); // day popover (desktop)
+  const [generalOpen, setGeneralOpen] = useState(false);
+
+  const loadNotes = useCallback(async () => { setNotes(await api.getContentNotes()); }, []);
+  const load = useCallback(async () => {
+    setLoading(true);
+    const [cal] = await Promise.all([api.getContentCalendar(), loadNotes()]);
+    setPosts(Array.isArray(cal.posts) ? cal.posts : []);
+    setUnavailable(!!cal.unavailable);
+    setLoading(false);
+    setEverLoaded(true);
+  }, [loadNotes]);
+  useEffect(() => { load(); }, [load]);
+
+  // Create / update helpers reload notes so every badge + list stays in sync.
+  const createNote = useCallback(async (payload) => { await api.createContentNote(payload); await loadNotes(); }, [loadNotes]);
+  const updateNote = useCallback(async (id, status, reply) => { await api.updateContentNote({ id, status, reply }); await loadNotes(); }, [loadNotes]);
+
+  const dayKey = (p) => (p.date ? p.date.slice(0, 10) : null);
+  const byDay = useMemo(() => {
+    const m = {};
+    for (const p of posts) { const k = dayKey(p); if (k) (m[k] ||= []).push(p); }
+    return m;
+  }, [posts]);
+  const backlog = useMemo(() => posts.filter((p) => !dayKey(p)), [posts]);
+  const notesByDay = useMemo(() => {
+    const m = {};
+    for (const n of notes) { if (n.day) (m[String(n.day).slice(0, 10)] ||= []).push(n); }
+    return m;
+  }, [notes]);
+  const generalNotes = useMemo(() => notes.filter((n) => !n.post_id && !n.day), [notes]);
+
+  const monthPrefix = `${anchor.getFullYear()}-${String(anchor.getMonth() + 1).padStart(2, "0")}`;
+  const monthCounts = useMemo(() => {
+    let scheduled = 0, published = 0;
+    for (const p of posts) {
+      const k = dayKey(p);
+      if (!k || !k.startsWith(monthPrefix)) continue;
+      if (p.status === "scheduled") scheduled++;
+      else if (p.status === "published") published++;
+    }
+    return { scheduled, published };
+  }, [posts, monthPrefix]);
+
+  const todayKey = ymd(new Date());
+  const step = (dir) => setAnchor((a) => addMonths(a, dir));
+  const goToday = () => { const n = new Date(); setAnchor(n); setSelectedDay(ymd(n)); };
+  const title = `${MONTHS[anchor.getMonth()]} ${anchor.getFullYear()}`;
+  const openPostFromDay = (p) => { setSelectedDayKey(null); setSelectedPost(p); };
+
+  return (
+    <div>
+      <div style={{ marginBottom: 18 }}>
+        <h1 style={{ fontSize: 20, fontWeight: 700, color: "var(--text, #111)", margin: 0 }}>Content</h1>
+        <p style={{ fontSize: 13, color: muted, margin: "3px 0 0" }}>Your posting calendar — prepared and scheduled by the Silva Visuals team. Leave a note on any post or day and the team gets it.</p>
+      </div>
+
+      <LoadingBar loading={loading} variant={everLoaded ? "mini" : "full"} label="Loading content…">
+        {!loading && (
+          <>
+            {unavailable && (
+              <div style={{ ...card, padding: "12px 16px", marginBottom: 16, fontSize: 13, color: muted }}>
+                The content calendar is temporarily unavailable. Your schedule will appear here once the connection is restored.
+              </div>
+            )}
+
+            <NotesPanel notes={notes} isAdmin={isAdmin} onUpdate={updateNote} />
+
+            {/* Header: month navigation + counts + general-note */}
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, marginBottom: 14, flexWrap: "wrap" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                <button onClick={() => step(-1)} style={ghostBtn({ fontWeight: 700 })} aria-label="Previous month">‹</button>
+                <button onClick={() => step(1)} style={ghostBtn({ fontWeight: 700 })} aria-label="Next month">›</button>
+                <button onClick={goToday} style={ghostBtn()}>Today</button>
+                <span style={{ fontSize: 15, fontWeight: 700, color: "var(--text, #111)", marginLeft: 4 }}>{title}</span>
+              </div>
+              <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 12, fontSize: 12, fontWeight: 600, color: muted }}>
+                  <span style={{ display: "flex", alignItems: "center", gap: 5 }}><StatusDot status="scheduled" />{monthCounts.scheduled} scheduled</span>
+                  <span style={{ display: "flex", alignItems: "center", gap: 5 }}><StatusDot status="published" />{monthCounts.published} published</span>
+                </div>
+                <button onClick={() => setGeneralOpen(true)} style={ghostBtn({ fontWeight: 600 })}>General note</button>
+              </div>
+            </div>
+
+            {isMobile
+              ? <MobileMonth anchor={anchor} byDay={byDay} notesByDay={notesByDay} notes={notes} todayKey={todayKey} selectedDay={selectedDay} setSelectedDay={setSelectedDay} isAdmin={isAdmin} onPost={setSelectedPost} onCreate={createNote} onUpdate={updateNote} />
+              : <MonthGrid anchor={anchor} byDay={byDay} notesByDay={notesByDay} notes={notes} todayKey={todayKey} onPost={setSelectedPost} onDay={setSelectedDayKey} />}
+
+            {/* Backlog — undated posts being prepared */}
+            <div style={{ marginTop: 20 }}>
+              <div style={{ display: "flex", alignItems: "baseline", gap: 10, marginBottom: 10, flexWrap: "wrap" }}>
+                <h2 style={{ fontSize: 15, fontWeight: 700, color: "var(--text, #111)", margin: 0 }}>Backlog</h2>
+                <span style={{ fontSize: 12, color: faint }}>Being prepared — not scheduled yet.</span>
+              </div>
+              {backlog.length === 0 ? (
+                <div style={{ ...card, padding: "18px 16px", textAlign: "center", color: faint, fontSize: 13 }}>Nothing in the backlog.</div>
+              ) : (
+                <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "repeat(auto-fill, minmax(260px, 1fr))", gap: 10 }}>
+                  {backlog.map((p) => <PostRow key={p.id} post={p} notes={notes} onClick={setSelectedPost} />)}
+                </div>
+              )}
+            </div>
+          </>
+        )}
+      </LoadingBar>
+
+      {selectedPost && <PostPopover post={selectedPost} notes={notes} isAdmin={isAdmin} onCreate={createNote} onUpdate={updateNote} onClose={() => setSelectedPost(null)} />}
+      {selectedDayKey && <DayPopover dayKey={selectedDayKey} posts={byDay[selectedDayKey] || []} notes={notes} isAdmin={isAdmin} onCreate={createNote} onUpdate={updateNote} onOpenPost={openPostFromDay} onClose={() => setSelectedDayKey(null)} />}
+      {generalOpen && (
+        <ModalShell onClose={() => setGeneralOpen(false)}>
+          <div style={{ padding: 16 }}>
+            <p style={{ fontSize: 15, fontWeight: 700, color: "var(--text, #111)", margin: "0 0 4px" }}>General note</p>
+            <p style={{ fontSize: 12, color: faint, margin: "0 0 12px" }}>Not tied to a specific post or day.</p>
+            <NotesSection notes={generalNotes} scope={{}} isAdmin={isAdmin} onCreate={createNote} onUpdate={updateNote} />
+          </div>
+          <div style={{ padding: "0 16px 16px", textAlign: "right" }}>
+            <button onClick={() => setGeneralOpen(false)} style={ghostBtn()}>Close</button>
+          </div>
+        </ModalShell>
+      )}
+    </div>
+  );
+}
