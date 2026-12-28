@@ -140,6 +140,21 @@ test("autoMatch is PUBLIC-only: private (off-index) listings are never auto-matc
   assert.deepEqual(qdl, ["BSV-003"]); // Villa Orion is the only public QDL
 });
 
+test("autoMatch under-offer toggle: excluded by default, opt-in via includeUnderOffer", () => {
+  // Villa Aries (BSV-018) is PUBLIC but under offer, and in band b1_25.
+  const off = autoMatchListings(pool, { key: "budget:b1_25" }).map((l) => l.code);
+  assert.ok(!off.includes("BSV-018"));   // default OFF → under-offer excluded (matches prior behavior)
+  assert.ok(off.includes("BSV-002"));    // normal public still matched
+
+  const on = autoMatchListings(pool, { key: "budget:b1_25" }, { includeUnderOffer: true }).map((l) => l.code);
+  assert.ok(on.includes("BSV-018"));     // opt-in ON → under-offer public listing now eligible
+  assert.ok(on.includes("BSV-002"));     // and the normal public one is still there
+
+  // Private listings are NEVER auto-matched, in either mode.
+  const onO5 = autoMatchListings(pool, { key: "budget:o5" }, { includeUnderOffer: true }).map((l) => l.code);
+  assert.ok(!onO5.includes("BSV-055"));  // Villa Jasmine (private) stays out even with the toggle on
+});
+
 test("autoMatch limit + ordering (price desc), list segment returns any public listing", () => {
   const all = autoMatchListings(pool, { key: "list:all" }, { limit: 3 });
   assert.equal(all.length, 3);

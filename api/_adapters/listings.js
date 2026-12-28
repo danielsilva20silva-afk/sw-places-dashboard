@@ -218,15 +218,18 @@ export function segmentTargets(segment) {
 // Auto-match PUBLIC listings to a segment. "Public" means the listing has a live page in
 // the site's /properties index (isPublic) — the only ones we'll feature automatically.
 // PRIVATE (off-index) listings are never auto-matched; they can still be added manually in
-// the UI and carry their real page link. HARD RULE: a listing whose price band differs from
+// the UI and carry their real page link. By default under-offer public listings are also
+// excluded (don't auto-blast a home that's under offer); pass `includeUnderOffer: true` to
+// let the user opt them in per-campaign. HARD RULE: a listing whose price band differs from
 // the segment's band is NEVER returned (price out of band). Deterministic order: priced
 // before price-on-request, then by price descending (showcase the headline homes first),
 // then by code. Returns up to `limit` matches (the UI lets the user top up manually).
-export function autoMatchListings(listings, segment, { limit = 5 } = {}) {
+export function autoMatchListings(listings, segment, { limit = 5, includeUnderOffer = false } = {}) {
   const { band, area } = segmentTargets(segment);
   const pool = (listings || []).filter((l) =>
     l && l.isPublic &&                  // PUBLIC only (on the site's published index); private is manual-add
     l.siteUrl &&                        // always set for public — guards against a dead link regardless
+    (includeUnderOffer || l.status !== "under_offer") && // under-offer homes are opt-in per campaign
     (band == null || l.budgetBand === band) &&
     (area == null || l.area === area)
   );
