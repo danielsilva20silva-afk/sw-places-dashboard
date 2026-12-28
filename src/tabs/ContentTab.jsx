@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef, useLayoutEffect } from "react";
 import * as api from "../api";
 import LoadingBar from "../components/LoadingBar";
 import { GOLD } from "../constants";
@@ -53,6 +53,20 @@ function useIsMobile(bp = 720) {
   const [m, setM] = useState(() => typeof window !== "undefined" && window.matchMedia(`(max-width:${bp}px)`).matches);
   useEffect(() => {
     const mq = window.matchMedia(`(max-width:${bp}px)`);
+    const h = (e) => setM(e.matches);
+    mq.addEventListener("change", h);
+    return () => mq.removeEventListener("change", h);
+  }, [bp]);
+  return m;
+}
+
+// True only on genuinely wide viewports. Used to put the Backlog in a right rail;
+// below this (incl. the ~1024px side-pane) it falls back under the calendar so the
+// calendar is never squeezed.
+function useMinWidth(bp) {
+  const [m, setM] = useState(() => typeof window !== "undefined" && window.matchMedia(`(min-width:${bp}px)`).matches);
+  useEffect(() => {
+    const mq = window.matchMedia(`(min-width:${bp}px)`);
     const h = (e) => setM(e.matches);
     mq.addEventListener("change", h);
     return () => mq.removeEventListener("change", h);
@@ -482,6 +496,13 @@ function NotesPanel({ notes, isAdmin, onUpdate }) {
 
 export default function ContentTab() {
   const isMobile = useIsMobile();
+  const isWide = useMinWidth(1200); // right-rail backlog only on wide viewports
+  // The app shell scrolls on <html> but wraps content in overflow:auto, which breaks
+  // position:sticky. So on wide desktop we bound the calendar+rail row to the viewport
+  // (calendar scrolls inside its column; the rail stays put) and size it from the row's
+  // measured offset below the tab header.
+  const railRowRef = useRef(null);
+  const [railRowH, setRailRowH] = useState(null);
   const isAdmin = useMemo(() => readIsAdmin(), []);
   const [posts, setPosts] = useState([]);
   const [notes, setNotes] = useState([]);
@@ -504,6 +525,23 @@ export default function ContentTab() {
     setEverLoaded(true);
   }, [loadNotes]);
   useEffect(() => { load(); }, [load]);
+
+  // Size the wide-desktop calendar+rail row to fill the viewport below the tab header,
+  // so the row (and its backlog rail) never scrolls off the page. absTop is the row's
+  // offset from the document top — stable regardless of scroll position.
+  useLayoutEffect(() => {
+    if (!isWide || loading) { setRailRowH(null); return; }
+    let raf = 0;
+    const compute = () => {
+      const el = railRowRef.current;
+      if (!el) { raf = requestAnimationFrame(compute); return; } // row not mounted yet (loading transition)
+      const absTop = el.getBoundingClientRect().top + window.scrollY;
+      setRailRowH(Math.max(440, Math.round(window.innerHeight - absTop - 16)));
+    };
+    compute();
+    window.addEventListener("resize", compute);
+    return () => { cancelAnimationFrame(raf); window.removeEventListener("resize", compute); };
+  }, [isWide, loading, unavailable]);
 
   // Create / update helpers reload notes so every badge + list stays in sync.
   const createNote = useCallback(async (payload) => { await api.createContentNote(payload); await loadNotes(); }, [loadNotes]);
@@ -541,6 +579,27 @@ export default function ContentTab() {
   const title = `${MONTHS[anchor.getMonth()]} ${anchor.getFullYear()}`;
   const openPostFromDay = (p) => { setSelectedDayKey(null); setSelectedPost(p); };
 
+  // Backlog body — reused in the desktop right rail (railed) and the below-calendar
+  // fallback. Railed → single column + a plain empty line (the rail is itself a card);
+  // otherwise the responsive grid + a boxed empty state.
+  const renderBacklog = (railed) => (
+    <>
+      <div style={{ display: "flex", alignItems: "baseline", gap: 10, marginBottom: 10, flexWrap: "wrap" }}>
+        <h2 style={{ fontSize: 15, fontWeight: 700, color: "var(--text, #111)", margin: 0 }}>Backlog</h2>
+        <span style={{ fontSize: 12, color: faint }}>Being prepared — not scheduled yet.</span>
+      </div>
+      {backlog.length === 0 ? (
+        railed
+          ? <p style={{ fontSize: 13, color: faint, margin: "2px 2px 0" }}>Nothing in the backlog.</p>
+          : <div style={{ ...card, padding: "18px 16px", textAlign: "center", color: faint, fontSize: 13 }}>Nothing in the backlog.</div>
+      ) : (
+        <div style={{ display: "grid", gridTemplateColumns: railed || isMobile ? "1fr" : "repeat(auto-fill, minmax(260px, 1fr))", gap: 10 }}>
+          {backlog.map((p) => <PostRow key={p.id} post={p} notes={notes} onClick={setSelectedPost} />)}
+        </div>
+      )}
+    </>
+  );
+
   return (
     <div>
       <div style={{ marginBottom: 18 }}>
@@ -576,24 +635,30 @@ export default function ContentTab() {
               </div>
             </div>
 
-            {isMobile
-              ? <MobileMonth anchor={anchor} byDay={byDay} notesByDay={notesByDay} notes={notes} todayKey={todayKey} selectedDay={selectedDay} setSelectedDay={setSelectedDay} isAdmin={isAdmin} onPost={setSelectedPost} onCreate={createNote} onUpdate={updateNote} />
-              : <MonthGrid anchor={anchor} byDay={byDay} notesByDay={notesByDay} notes={notes} todayKey={todayKey} onPost={setSelectedPost} onDay={setSelectedDayKey} />}
-
-            {/* Backlog — undated posts being prepared */}
-            <div style={{ marginTop: 20 }}>
-              <div style={{ display: "flex", alignItems: "baseline", gap: 10, marginBottom: 10, flexWrap: "wrap" }}>
-                <h2 style={{ fontSize: 15, fontWeight: 700, color: "var(--text, #111)", margin: 0 }}>Backlog</h2>
-                <span style={{ fontSize: 12, color: faint }}>Being prepared — not scheduled yet.</span>
-              </div>
-              {backlog.length === 0 ? (
-                <div style={{ ...card, padding: "18px 16px", textAlign: "center", color: faint, fontSize: 13 }}>Nothing in the backlog.</div>
-              ) : (
-                <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "repeat(auto-fill, minmax(260px, 1fr))", gap: 10 }}>
-                  {backlog.map((p) => <PostRow key={p.id} post={p} notes={notes} onClick={setSelectedPost} />)}
+            {isMobile ? (
+              <>
+                <MobileMonth anchor={anchor} byDay={byDay} notesByDay={notesByDay} notes={notes} todayKey={todayKey} selectedDay={selectedDay} setSelectedDay={setSelectedDay} isAdmin={isAdmin} onPost={setSelectedPost} onCreate={createNote} onUpdate={updateNote} />
+                <div style={{ marginTop: 20 }}>{renderBacklog(false)}</div>
+              </>
+            ) : isWide ? (
+              // Wide desktop: calendar + a Backlog rail beside it. The row is bounded to
+              // the viewport so the calendar scrolls inside its own column while the rail
+              // stays put (position:sticky can't be used — see railRowH above).
+              <div ref={railRowRef} style={{ display: "flex", gap: 16, alignItems: "stretch", height: railRowH || undefined, minHeight: 440 }}>
+                <div style={{ flex: 1, minWidth: 0, overflowY: "auto", paddingRight: 2 }}>
+                  <MonthGrid anchor={anchor} byDay={byDay} notesByDay={notesByDay} notes={notes} todayKey={todayKey} onPost={setSelectedPost} onDay={setSelectedDayKey} />
                 </div>
-              )}
-            </div>
+                <aside style={{ ...card, width: 296, flex: "none", padding: 14, overflowY: "auto" }}>
+                  {renderBacklog(true)}
+                </aside>
+              </div>
+            ) : (
+              // Narrow desktop / side-pane: keep the calendar full width, Backlog below.
+              <>
+                <MonthGrid anchor={anchor} byDay={byDay} notesByDay={notesByDay} notes={notes} todayKey={todayKey} onPost={setSelectedPost} onDay={setSelectedDayKey} />
+                <div style={{ marginTop: 20 }}>{renderBacklog(false)}</div>
+              </>
+            )}
           </>
         )}
       </LoadingBar>
