@@ -14,6 +14,11 @@ import { ymd, addMonths, startOfWeekMon, addDays } from "../calendarUtils";
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]; // Monday-first, matches startOfWeekMon
 
+// Fixed desktop month-cell height. Every cell is this tall — empty, 1 post, or 2+ — so a
+// busy day never makes its week's row taller than the rest. Sized to fit one rich post
+// card (≈60px image band + title + meta); 2 cards share the same area and compress.
+const CELL_H = 150;
+
 // Status → accent colour + soft background + label. Theme tokens with literal
 // fallbacks so dark and light both read well and swplaces is never affected.
 const STATUS = {
@@ -307,20 +312,41 @@ function DayPopover({ dayKey, posts, notes, isAdmin, onCreate, onUpdate, onOpenP
   );
 }
 
-// ── calendar chips / rows ──
-// Compact calendar chip: a small thumbnail (so a post is recognizable at a glance)
-// plus its platform abbreviations, on a status-tinted row. The thumbnail is sized to
-// keep the cell height roughly unchanged; busy days cap at 2 rows + "+N more".
-function PostChip({ post, notes, onClick }) {
+// ── calendar cards / rows ──
+// Rich calendar card (desktop month grid): a full card-width image band — a placeholder
+// tile with the type label when there's no thumbnail, same height so nothing jumps — over
+// the post title (1–2 lines, ellipsis) and a compact "type · platforms" row with a status
+// dot. The card is a flex child that shares the cell's fixed post-area, so a 2-post day
+// COMPRESSES the image band instead of making the week's row taller. `dense` (2+ posts)
+// trims the title to one line and shrinks the image band's floor.
+function PostCard({ post, notes, dense, onClick }) {
   const st = statusOf(post);
-  const label = post.platforms.length ? post.platforms.map(platformAbbr).join(" ") : (post.type || "Post");
   const scoped = notes.filter((n) => n.post_id === post.id);
+  const label = typeLabel(post.type);
+  const abbr = post.platforms.length ? post.platforms.map(platformAbbr).join(" ") : "";
+  const meta = abbr ? `${label} · ${abbr}` : label;
   return (
-    <div onClick={(e) => { e.stopPropagation(); onClick(post); }} title={post.caption || label}
-      style={{ display: "flex", alignItems: "center", gap: 6, background: st.bg, border: `1px solid ${st.border}`, borderLeft: `3px solid ${st.color}`, borderRadius: 6, padding: "3px 5px", cursor: "pointer", overflow: "hidden", marginBottom: 3, color: "var(--text, #222)" }}>
-      <Thumb post={post} size={30} radius={5} />
-      <span style={{ fontSize: 10.5, fontWeight: 700, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1, minWidth: 0, letterSpacing: 0.2 }}>{label}</span>
-      <NoteBadge notes={scoped} />
+    <div onClick={(e) => { e.stopPropagation(); onClick(post); }} title={post.caption || meta}
+      style={{ flex: "1 1 0", minHeight: 0, display: "flex", flexDirection: "column", border: `1px solid ${st.border}`, borderLeft: `3px solid ${st.color}`, borderRadius: 7, overflow: "hidden", cursor: "pointer", background: "var(--surface, #fff)" }}>
+      {/* Image band — flexes to fill the card. Placeholder base (type label) is always
+          present; the image sits on top and hides itself on error (height-stable). */}
+      <div style={{ flex: "1 1 0", minHeight: dense ? 14 : 22, position: "relative", overflow: "hidden", background: "linear-gradient(135deg, var(--surface-inset, #EFEBE3), var(--surface-3, #E4DECF))" }}>
+        <span style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 8, fontWeight: 800, letterSpacing: 0.3, color: "var(--accent, #8A6D2F)" }}>{label}</span>
+        {post.thumbnailUrl && (
+          <img src={post.thumbnailUrl} alt="" loading="lazy"
+            onError={(e) => { e.currentTarget.style.display = "none"; }}
+            style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover" }} />
+        )}
+      </div>
+      {/* Title + meta */}
+      <div style={{ flex: "none", padding: "3px 5px 4px", background: st.bg }}>
+        <div style={{ fontSize: 11, fontWeight: 650, lineHeight: 1.22, color: "var(--text, #222)", display: "-webkit-box", WebkitLineClamp: dense ? 1 : 2, WebkitBoxOrient: "vertical", overflow: "hidden", wordBreak: "break-word" }}>{post.caption || "No caption yet."}</div>
+        <div style={{ display: "flex", alignItems: "center", gap: 4, marginTop: 2, minWidth: 0 }}>
+          <StatusDot status={post.status} size={6} />
+          <span style={{ fontSize: 9.5, fontWeight: 700, color: muted, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1, minWidth: 0, letterSpacing: 0.2 }}>{meta}</span>
+          <NoteBadge notes={scoped} size={7} />
+        </div>
+      </div>
     </div>
   );
 }
@@ -364,13 +390,17 @@ function MonthGrid({ anchor, byDay, notesByDay, notes, todayKey, onPost, onDay }
           const isToday = key === todayKey;
           return (
             <div key={i} onClick={() => onDay(key)} title="Open day / add a note"
-              style={{ minHeight: 98, border: "1px solid var(--border-soft, #F0F0F0)", borderRadius: 8, padding: 5, background: inMonth ? "var(--surface, white)" : "var(--surface-2, #FAFAF9)", overflow: "hidden", cursor: "pointer" }}>
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 2 }}>
+              style={{ height: CELL_H, border: "1px solid var(--border-soft, #F0F0F0)", borderRadius: 8, padding: 5, background: inMonth ? "var(--surface, white)" : "var(--surface-2, #FAFAF9)", overflow: "hidden", cursor: "pointer", display: "flex", flexDirection: "column" }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 3, flex: "none" }}>
                 <NoteBadge notes={dayNotes} />
                 <span style={{ fontSize: 12, fontWeight: isToday ? 700 : 500, color: isToday ? "var(--btn-primary-text, white)" : inMonth ? "var(--text-muted, #333)" : faint, background: isToday ? "var(--btn-primary-bg, #111)" : "transparent", borderRadius: "50%", width: 20, height: 20, display: "flex", alignItems: "center", justifyContent: "center", marginLeft: "auto" }}>{d.getDate()}</span>
               </div>
-              {posts.slice(0, 2).map((p) => <PostChip key={p.id} post={p} notes={notes} onClick={onPost} />)}
-              {posts.length > 2 && <div style={{ fontSize: 10, color: muted, fontWeight: 600, paddingLeft: 2 }}>+{posts.length - 2} more</div>}
+              {/* Fixed-height post area: up to 2 cards flex to share it (so 2 posts compress,
+                  never grow the row), then "+N more". */}
+              <div style={{ flex: "1 1 0", minHeight: 0, display: "flex", flexDirection: "column", gap: 3 }}>
+                {posts.slice(0, 2).map((p) => <PostCard key={p.id} post={p} notes={notes} dense={posts.length > 1} onClick={onPost} />)}
+                {posts.length > 2 && <div style={{ flex: "none", fontSize: 10, color: muted, fontWeight: 600, paddingLeft: 2 }}>+{posts.length - 2} more</div>}
+              </div>
             </div>
           );
         })}
