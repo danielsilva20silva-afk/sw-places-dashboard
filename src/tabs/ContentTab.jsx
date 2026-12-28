@@ -86,6 +86,34 @@ function PlatformBadge({ name, color, size = 16 }) {
 function StatusDot({ status, size = 7 }) {
   return <span style={{ width: size, height: size, borderRadius: "50%", background: statusOf({ status }).color, display: "inline-block", flex: "none" }} />;
 }
+
+// Short content-type label shown on a post's placeholder tile when it has no thumbnail.
+function typeLabel(type) {
+  const s = String(type || "").toLowerCase();
+  if (s.includes("carousel") || s.includes("album")) return "CAROUSEL";
+  if (s.includes("reel")) return "REEL";
+  if (s.includes("story") || s.includes("stories")) return "STORY";
+  if (s.includes("video")) return "VIDEO";
+  return s ? s.toUpperCase() : "POST";
+}
+
+// A square post thumbnail. A placeholder base (the type label on a soft surface) is
+// ALWAYS rendered, with the real image on top; the image hides itself on error (same
+// height-stable pattern as the Properties cards), so a missing/404 thumbnail never
+// changes the row height. Gated to this brandon-only tab; swplaces never renders it.
+function Thumb({ post, size = 34, radius = 7 }) {
+  const label = typeLabel(post.type);
+  return (
+    <div style={{ position: "relative", width: size, height: size, borderRadius: radius, flex: "none", overflow: "hidden", background: "linear-gradient(135deg, var(--surface-inset, #EFEBE3), var(--surface-3, #E4DECF))" }}>
+      <span style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", textAlign: "center", padding: 1, fontSize: size >= 40 ? 8 : 6.5, fontWeight: 800, letterSpacing: size >= 40 ? 0.3 : 0, lineHeight: 1.05, color: "var(--accent, #8A6D2F)", wordBreak: "break-word" }}>{label}</span>
+      {post.thumbnailUrl && (
+        <img src={post.thumbnailUrl} alt="" loading="lazy"
+          onError={(e) => { e.currentTarget.style.display = "none"; }}
+          style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover" }} />
+      )}
+    </div>
+  );
+}
 function StatusBadge({ status }) {
   const st = statusOf({ status });
   return (
@@ -280,15 +308,18 @@ function DayPopover({ dayKey, posts, notes, isAdmin, onCreate, onUpdate, onOpenP
 }
 
 // ── calendar chips / rows ──
+// Compact calendar chip: a small thumbnail (so a post is recognizable at a glance)
+// plus its platform abbreviations, on a status-tinted row. The thumbnail is sized to
+// keep the cell height roughly unchanged; busy days cap at 2 rows + "+N more".
 function PostChip({ post, notes, onClick }) {
   const st = statusOf(post);
   const label = post.platforms.length ? post.platforms.map(platformAbbr).join(" ") : (post.type || "Post");
   const scoped = notes.filter((n) => n.post_id === post.id);
   return (
     <div onClick={(e) => { e.stopPropagation(); onClick(post); }} title={post.caption || label}
-      style={{ display: "flex", alignItems: "center", gap: 5, background: st.bg, border: `1px solid ${st.border}`, borderLeft: `3px solid ${st.color}`, borderRadius: 5, padding: "2px 5px", fontSize: 11, lineHeight: 1.3, cursor: "pointer", overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis", marginBottom: 2, color: "var(--text, #222)" }}>
-      <StatusDot status={post.status} size={6} />
-      <span style={{ overflow: "hidden", textOverflow: "ellipsis", flex: 1 }}>{label}</span>
+      style={{ display: "flex", alignItems: "center", gap: 6, background: st.bg, border: `1px solid ${st.border}`, borderLeft: `3px solid ${st.color}`, borderRadius: 6, padding: "3px 5px", cursor: "pointer", overflow: "hidden", marginBottom: 3, color: "var(--text, #222)" }}>
+      <Thumb post={post} size={30} radius={5} />
+      <span style={{ fontSize: 10.5, fontWeight: 700, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1, minWidth: 0, letterSpacing: 0.2 }}>{label}</span>
       <NoteBadge notes={scoped} />
     </div>
   );
@@ -299,11 +330,7 @@ function PostRow({ post, notes, onClick }) {
   const scoped = notes ? notes.filter((n) => n.post_id === post.id) : [];
   return (
     <div onClick={() => onClick(post)} style={{ display: "flex", gap: 10, alignItems: "center", minWidth: 0, padding: "9px 11px", background: "var(--surface-2, #F8F7F4)", border: "1px solid var(--border, #EBEBEB)", borderLeft: `3px solid ${st.color}`, borderRadius: 10, cursor: "pointer" }}>
-      <div style={{ width: 42, height: 42, borderRadius: 8, flex: "none", background: "var(--surface-3, #ECECEC)", overflow: "hidden", display: "flex", alignItems: "center", justifyContent: "center" }}>
-        {post.thumbnailUrl
-          ? <img src={post.thumbnailUrl} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} onError={(e) => { e.currentTarget.style.display = "none"; }} />
-          : <PlatformBadge name={post.platforms[0] || "post"} color={muted} size={18} />}
-      </div>
+      <Thumb post={post} size={42} radius={8} />
       <div style={{ minWidth: 0, flex: 1 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 2 }}>
           {post.platforms.slice(0, 3).map((p, i) => <PlatformBadge key={i} name={p} color={st.color} size={15} />)}
@@ -342,8 +369,8 @@ function MonthGrid({ anchor, byDay, notesByDay, notes, todayKey, onPost, onDay }
                 <NoteBadge notes={dayNotes} />
                 <span style={{ fontSize: 12, fontWeight: isToday ? 700 : 500, color: isToday ? "var(--btn-primary-text, white)" : inMonth ? "var(--text-muted, #333)" : faint, background: isToday ? "var(--btn-primary-bg, #111)" : "transparent", borderRadius: "50%", width: 20, height: 20, display: "flex", alignItems: "center", justifyContent: "center", marginLeft: "auto" }}>{d.getDate()}</span>
               </div>
-              {posts.slice(0, 3).map((p) => <PostChip key={p.id} post={p} notes={notes} onClick={onPost} />)}
-              {posts.length > 3 && <div style={{ fontSize: 10, color: muted, fontWeight: 600, paddingLeft: 2 }}>+{posts.length - 3} more</div>}
+              {posts.slice(0, 2).map((p) => <PostChip key={p.id} post={p} notes={notes} onClick={onPost} />)}
+              {posts.length > 2 && <div style={{ fontSize: 10, color: muted, fontWeight: 600, paddingLeft: 2 }}>+{posts.length - 2} more</div>}
             </div>
           );
         })}
