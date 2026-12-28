@@ -15,7 +15,7 @@ const config = CONFIGS[CLIENT];
 if (!config) throw new Error(`Unknown client: ${CLIENT}`);
 
 export default config;
-export const { branding, users } = config;
+export const { branding } = config;
 export const clientConstants = config.constants;
 
 // Feature flags: which dashboard modules this client has. Missing key = false.

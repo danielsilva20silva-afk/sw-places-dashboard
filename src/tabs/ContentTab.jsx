@@ -692,7 +692,7 @@ export default function ContentTab() {
     setPosts((l) => l.map((p) => (samePost(p, next) ? next : p)));
     setSelectedPost((p) => (samePost(p, next) ? next : p));
   }, []);
-  const send = useCallback((post, op, change) => api.updateContentPost({ op, postId: post.id, month: postMonth(post), editedBy: userName, ...change }), [userName]);
+  const send = useCallback((post, op, change) => api.updateContentPost({ op, postId: post.id, month: postMonth(post), ...change }), []);
 
   const movePost = useCallback(async (post, dayKey) => {
     const moved = withDay(post, dayKey);

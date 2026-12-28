@@ -1,8 +1,10 @@
 import Anthropic from "@anthropic-ai/sdk";
+import { allowRequest } from "./_session.js";
 
 // Vercel serverless function (Node runtime). Generates SW Places newsletter
 // copy server-side so the Anthropic API key never reaches the browser.
 export default async function handler(req, res) {
+  if (!allowRequest(req, res)) return; // writes need a signed-in session
   if (req.method !== "POST") {
     res.setHeader("Allow", "POST");
     return res.status(405).json({ error: "Method not allowed" });

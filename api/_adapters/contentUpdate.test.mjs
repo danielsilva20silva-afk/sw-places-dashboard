@@ -2,23 +2,28 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildContentWrite, contentWriteUrl, mapContentWriteResult, sanitizeContentPost } from "./contentUpdate.js";
 
-const base = { postId: "j02", editedBy: "Brandon" };
+const base = { postId: "j02" };
+const by = { editedBy: "Brandon" };
+const build = (body) => buildContentWrite(body, "Brandon");
 
 test("each op passes on only its own field", () => {
   const extra = { approval: "x", workNotes: "x", client: "other", newDate: "2027-01-05", platforms: ["instagram"], caption: "Hi\n\nthere " };
-  assert.deepEqual(buildContentWrite({ ...base, ...extra, op: "move", month: "2027-01" }).payload, { op: "move", ...base, month: "2027-01", newDate: "2027-01-05" });
-  assert.deepEqual(buildContentWrite({ ...base, ...extra, op: "platforms" }).payload, { op: "platforms", ...base, platforms: ["instagram"] });
-  assert.deepEqual(buildContentWrite({ ...base, ...extra, op: "caption" }).payload, { op: "caption", ...base, caption: "Hi\n\nthere " });
-  assert.equal(buildContentWrite({ ...base, op: "caption", caption: "" }).payload.caption, "");
+  assert.deepEqual(build({ ...base, ...extra, op: "move", month: "2027-01" }).payload, { op: "move", ...base, ...by, month: "2027-01", newDate: "2027-01-05" });
+  assert.deepEqual(build({ ...base, ...extra, op: "platforms" }).payload, { op: "platforms", ...base, ...by, platforms: ["instagram"] });
+  assert.deepEqual(build({ ...base, ...extra, op: "caption" }).payload, { op: "caption", ...base, ...by, caption: "Hi\n\nthere " });
+  assert.equal(build({ ...base, op: "caption", caption: "" }).payload.caption, "");
 });
 
-test("refuses an unknown op, a missing post, an unknown editor, no caption", () => {
-  assert.equal(buildContentWrite({ ...base, op: "delete" }).error, "unknown_op");
-  assert.equal(buildContentWrite({ editedBy: "Brandon", op: "move" }).error, "invalid_post_id");
-  assert.equal(buildContentWrite({ ...base, op: "move", editedBy: "Mallory" }).error, "edited_by_required");
-  assert.equal(buildContentWrite({ ...base, op: "caption" }).error, "invalid_caption");
-  assert.equal(buildContentWrite(null).error, "unknown_op");
-  assert.equal(buildContentWrite({ ...base, op: "move", editedBy: " daniel " }).payload.editedBy, "Daniel");
+test("editedBy is the session's name, never the body's", () => {
+  assert.equal(build({ ...base, op: "move", editedBy: "Daniel" }).payload.editedBy, "Brandon");
+  assert.equal(buildContentWrite({ ...base, op: "move", editedBy: "Daniel" }, undefined).error, "edited_by_required");
+});
+
+test("refuses an unknown op, a missing post, no caption", () => {
+  assert.equal(build({ ...base, op: "delete" }).error, "unknown_op");
+  assert.equal(build({ op: "move" }).error, "invalid_post_id");
+  assert.equal(build({ ...base, op: "caption" }).error, "invalid_caption");
+  assert.equal(build(null).error, "unknown_op");
 });
 
 test("the client is always brandon", () => {

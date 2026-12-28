@@ -1,26 +1,26 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Login from "./pages/Login";
 import Dashboard from "./pages/Dashboard";
-
-const SESSION_KEY = "sw_places_user";
+import { readSession, clearSession, SESSION_ENDED } from "./session";
 
 export default function App() {
-  // Restore a persisted session on mount (never expires until logout)
-  const [user, setUser] = useState(() => {
-    try {
-      const saved = localStorage.getItem(SESSION_KEY);
-      return saved ? JSON.parse(saved) : null;
-    } catch {
-      return null;
-    }
-  });
+  // Restore the saved session on mount (until it expires or the user logs out)
+  const [user, setUser] = useState(readSession);
+  const [notice, setNotice] = useState("");
+
+  useEffect(() => {
+    const ended = (e) => { setNotice(e.detail || ""); setUser(null); };
+    window.addEventListener(SESSION_ENDED, ended);
+    return () => window.removeEventListener(SESSION_ENDED, ended);
+  }, []);
 
   const handleLogout = () => {
-    localStorage.removeItem(SESSION_KEY);
+    clearSession();
+    setNotice("");
     setUser(null);
   };
 
-  if (!user) return <Login onLogin={setUser} />;
+  if (!user) return <Login onLogin={setUser} notice={notice} />;
 
   return <Dashboard user={user} onLogout={handleLogout} />;
 }

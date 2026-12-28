@@ -10,6 +10,7 @@ import { renderCampaignEmail } from "./_adapters/emailTemplate.js";
 import { sanitizeContentPost, buildContentWrite, contentWriteUrl, mapContentWriteResult } from "./_adapters/contentUpdate.js";
 import { buildNoteInsert, buildNoteUpdate, noteEmail } from "./_adapters/contentNotes.js";
 import { verifyUnsub, unsubUrl } from "./_emailTokens.js";
+import { allowRequest, handleSession } from "./_session.js";
 
 /* global process */ // Node serverless runtime; eslint's config only sets browser globals.
 
@@ -1677,9 +1678,10 @@ export async function handleContentCalendar(req, res) {
 }
 
 // ── content update (move a post, change its platforms, edit its caption) ──
-// POST { op, postId, month?, editedBy, newDate | platforms | caption } → { post } (the same
+// POST { op, postId, month?, newDate | platforms | caption } → { post } (the same
 // shape as the calendar's) | { error, message }. Proxies Silva OS (env SILVA_OS_WRITE_URL +
-// SILVA_OS_WRITE_TOKEN), which owns every rule; its refusals pass through with their status
+// SILVA_OS_WRITE_TOKEN), which owns every rule, with editedBy = the
+// session's name (never the body's); its refusals pass through with their status
 // and words. The token stays SERVER-SIDE. Success drops the calendar cache above.
 const CONTENT_WRITE_TIMEOUT_MS = 15000;
 
@@ -1688,7 +1690,7 @@ export async function handleContentUpdate(req, res) {
     res.setHeader("Allow", "POST");
     return res.status(405).json({ error: "method_not_allowed", message: "Method not allowed" });
   }
-  const built = buildContentWrite(req.body ?? {});
+  const built = buildContentWrite(req.body ?? {}, req.session?.name);
   if (built.error) return res.status(400).json(built);
   const base = s(process.env.SILVA_OS_WRITE_URL).trim();
   const token = s(process.env.SILVA_OS_WRITE_TOKEN).trim();
@@ -1846,6 +1848,16 @@ function dashboardOrigin() {
 export default async function handler(req, res) {
   const resource = s(req.query?.resource).trim();
 
+  // Sign-in, for BOTH clients (swplaces' only use of this function): POST → a session token.
+  if (resource === "session") {
+    try {
+      return await handleSession(req, res);
+    } catch (err) {
+      console.error("brandon-store [session] error:", err?.message || err);
+      return res.status(500).json({ error: "Something went wrong. Try again." });
+    }
+  }
+
   // Unsubscribe is PUBLIC and returns HTML, so it bypasses the JSON gates below.
   // Still brandon-only (swplaces never sends these links); off → a plain HTML note.
   if (resource === "unsubscribe") {
@@ -1906,6 +1918,10 @@ export default async function handler(req, res) {
   if (!KNOWN.includes(resource)) {
     return res.status(400).json({ error: "resource inválido (usa 'links', 'templates', 'greetings', 'actions', 'archive', 'ads-insights', 'meta-pull', 'email-campaigns', 'email-suppression', 'email-send', 'email-segments', 'properties', 'content-calendar', 'content-update', 'content-notes' ou 'unsubscribe')." });
   }
+
+  // Every write needs a signed-in session, new resources included. Only meta-pull is left
+  // out: schedulers call it, with their own secret (checked inside handleMetaPull).
+  if (resource !== "meta-pull" && !allowRequest(req, res)) return;
 
   // Properties reads the external Neon DB, not Supabase — route it before the Supabase
   // context check so it works independently (and degrades on its own if Neon is unset).

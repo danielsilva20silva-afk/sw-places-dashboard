@@ -1,29 +1,24 @@
 import { useState } from "react";
-import { branding, users as USERS } from "../config";
+import { branding } from "../config";
+import { signIn } from "../session";
 import { t } from "../labels";
 
-export default function Login({ onLogin }) {
+export default function Login({ onLogin, notice = "" }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [error, setError] = useState("");
+  const [error, setError] = useState(notice);
   const [loading, setLoading] = useState(false);
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     setLoading(true);
     setError("");
-    setTimeout(() => {
-      const user = USERS.find(u => u.email === email && u.password === password);
-      if (user) {
-        // Persist the session (without the password) so it survives refresh
-        const { password: _pw, ...safeUser } = user;
-        localStorage.setItem("sw_places_user", JSON.stringify(safeUser));
-        onLogin(safeUser);
-      } else {
-        setError(t("login_error"));
-      }
+    try {
+      onLogin(await signIn(email, password));
+    } catch (err) {
+      setError(err.message || t("login_error"));
       setLoading(false);
-    }, 600);
+    }
   };
 
   return (
@@ -55,6 +50,7 @@ export default function Login({ onLogin }) {
               </label>
               <input
                 type="email"
+                autoComplete="username"
                 value={email}
                 onChange={e => setEmail(e.target.value)}
                 placeholder={branding.loginPlaceholder}
@@ -75,6 +71,7 @@ export default function Login({ onLogin }) {
               </label>
               <input
                 type="password"
+                autoComplete="current-password"
                 value={password}
                 onChange={e => setPassword(e.target.value)}
                 placeholder="••••••••"

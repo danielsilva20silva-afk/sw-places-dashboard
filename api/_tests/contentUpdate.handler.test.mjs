@@ -34,7 +34,7 @@ afterEach(() => {
 const mockRes = () => ({ statusCode: 0, body: null, headers: {}, status(c) { this.statusCode = c; return this; }, json(b) { this.body = b; return this; }, setHeader(k, v) { this.headers[k] = v; } });
 const run = async (fn, req) => { const res = mockRes(); await fn(req, res); return res; };
 const read = (query = {}) => run(handleContentCalendar, { method: "GET", query });
-const write = (body) => run(handleContentUpdate, { method: "POST", body: { postId: "j02", editedBy: "Brandon", ...body } });
+const write = (body) => run(handleContentUpdate, { method: "POST", session: { name: "Brandon" }, body: { postId: "j02", editedBy: "Mallory", ...body } });
 
 test("a write sends the token server-side, returns the safe post and clears the calendar cache", async () => {
   await read({ fresh: "1" });
@@ -46,6 +46,7 @@ test("a write sends the token server-side, returns the safe post and clears the 
   const sent = calls.at(-1);
   assert.equal(sent.url, "https://silva.test/write?client=brandon");
   assert.equal(sent.init.headers["x-write-token"], TOKEN);
+  assert.equal(JSON.parse(sent.init.body).editedBy, "Brandon");
   assert.equal(JSON.stringify(res.body).includes(TOKEN), false);
   const after = await read();
   assert.equal(after.body.cached, false);

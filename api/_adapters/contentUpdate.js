@@ -6,10 +6,6 @@
 
 const s = (v) => (v == null ? "" : String(v));
 
-// The dashboard's own users (src/config/brandon.js). Silva OS records the name and treats
-// "Daniel" as the admin, so nothing else is ever passed on.
-const EDITORS = ["Brandon", "Daniel"];
-
 // Map a raw Silva OS post to the minimal, safe shape the dashboard renders. Only these
 // fields cross to the frontend; portalUrl and any other field are discarded.
 export function sanitizeContentPost(p) {
@@ -27,15 +23,16 @@ export function sanitizeContentPost(p) {
   };
 }
 
-// Request body from the browser → the body Silva OS takes. Returns { payload } or
+// Request body from the browser → the body Silva OS takes. `editor` is the verified session's
+// name: Silva OS records it, and a name in the body is ignored. Returns { payload } or
 // { error, message }. Only the op's own field is passed on, never anything extra.
-export function buildContentWrite(body) {
+export function buildContentWrite(body, editor) {
   const bad = (error, message) => ({ error, message });
   const op = s(body?.op).trim();
   if (!["move", "platforms", "caption"].includes(op)) return bad("unknown_op", "That change isn't supported.");
   const postId = s(body?.postId).trim();
   if (!postId) return bad("invalid_post_id", "The post is missing. Reload the page.");
-  const editedBy = EDITORS.find((n) => n.toLowerCase() === s(body?.editedBy).trim().toLowerCase());
+  const editedBy = s(editor).trim();
   if (!editedBy) return bad("edited_by_required", "Sign in again to edit posts.");
 
   const payload = { op, postId, editedBy };

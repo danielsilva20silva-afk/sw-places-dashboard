@@ -28,12 +28,6 @@ Fico a aguardar o seu contacto.
 Obrigado e até breve!`,
   },
 
-  // Login credentials (moved verbatim from src/pages/Login.jsx).
-  users: [
-    { email: "daniel@swplaces.com", password: "daniel2026", role: "admin", name: "Daniel Silva" },
-    { email: "gmiguel@sw-places.com", password: "guga2026", role: "admin", name: "Gustavo Miguel" },
-  ],
-
   // Which dashboard modules this client has. Keys are the real navigation tab
   // keys. All true for SW Places → identical to today.
   features: {

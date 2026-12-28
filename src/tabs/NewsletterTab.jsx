@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { GOLD } from "../constants";
 import { branding } from "../config";
+import { apiFetch } from "../session";
 
 export default function NewsletterTab({ leads }) {
   const [subject, setSubject] = useState("");
@@ -18,7 +19,7 @@ export default function NewsletterTab({ leads }) {
     setLoading(true);
     try {
       const seg = segments.length > 0 ? segments.join(", ") : "todos os leads";
-      const res = await fetch("/api/generate-newsletter", {
+      const res = await apiFetch("/api/generate-newsletter", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ topic, segment: seg }),

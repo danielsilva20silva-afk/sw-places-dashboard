@@ -1,10 +1,12 @@
 import adapter from "./_adapters/index.js";
+import { allowRequest } from "./_session.js";
 import { notifyOnNewContact } from "./_notify.js";
 import { waitUntil } from "@vercel/functions";
 
 // Thin handler: validate request → call the data adapter → return response.
 // All Google Sheets logic lives in api/_adapters/sheets.js.
 export default async function handler(req, res) {
+  if (!allowRequest(req, res)) return; // writes need a signed-in session
   const ctx = adapter.getContext();
   if (!ctx) {
     return res.status(500).json({

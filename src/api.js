@@ -1,9 +1,11 @@
+import { apiFetch } from "./session";
+
 // API helpers for the leads endpoint (backed by Google Sheets).
 
 // GET /api/leads → array of leads (normalized to an array)
 export async function getLeads() {
   try {
-    const res = await fetch("/api/leads");
+    const res = await apiFetch("/api/leads");
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     return Array.isArray(data) ? data : [];
@@ -23,7 +25,7 @@ export async function getLeads() {
 // name/email/phone/budget/intention/status/notes may be present. Fields left
 // out are preserved server-side (id/source/date/created_at always are).
 export function updateLead(id, fields) {
-  return fetch("/api/leads", {
+  return apiFetch("/api/leads", {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ id, ...fields }),
@@ -32,7 +34,7 @@ export function updateLead(id, fields) {
 
 // POST /api/leads → append a new lead row
 export function addLead(lead) {
-  return fetch("/api/leads", {
+  return apiFetch("/api/leads", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(lead),
@@ -41,7 +43,7 @@ export function addLead(lead) {
 
 // DELETE /api/leads?id=X → delete a lead by id
 export function deleteLead(id) {
-  return fetch(`/api/leads?id=${encodeURIComponent(id)}`, { method: "DELETE" });
+  return apiFetch(`/api/leads?id=${encodeURIComponent(id)}`, { method: "DELETE" });
 }
 
 // Lead-merge links + WhatsApp templates share one serverless function
@@ -54,7 +56,7 @@ const TEMPLATES_URL = "/api/brandon-store?resource=templates";
 // every lead standing on its own).
 export async function getLeadLinks() {
   try {
-    const res = await fetch(LINKS_URL);
+    const res = await apiFetch(LINKS_URL);
     const data = await res.json().catch(() => []);
     return res.ok && Array.isArray(data) ? data : [];
   } catch {
@@ -65,7 +67,7 @@ export async function getLeadLinks() {
 // POST links → merge two records (create a link). Returns the created row
 // ({ id, primary_id, secondary_id }); throws the server message on failure.
 export async function createLeadLink(primaryId, secondaryId) {
-  const res = await fetch(LINKS_URL, {
+  const res = await apiFetch(LINKS_URL, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ primary_id: primaryId, secondary_id: secondaryId }),
@@ -77,7 +79,7 @@ export async function createLeadLink(primaryId, secondaryId) {
 
 // DELETE links (id=X) → unmerge (delete the link). Throws on failure.
 export async function deleteLeadLink(id) {
-  const res = await fetch(`${LINKS_URL}&id=${encodeURIComponent(id)}`, { method: "DELETE" });
+  const res = await apiFetch(`${LINKS_URL}&id=${encodeURIComponent(id)}`, { method: "DELETE" });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   return data;
@@ -89,7 +91,7 @@ const ACTIONS_URL = "/api/brandon-store?resource=actions";
 // GET actions → all pending + recent completed. [] on failure (feature degrades).
 export async function getActions() {
   try {
-    const res = await fetch(ACTIONS_URL);
+    const res = await apiFetch(ACTIONS_URL);
     const data = await res.json().catch(() => []);
     return res.ok && Array.isArray(data) ? data : [];
   } catch {
@@ -99,7 +101,7 @@ export async function getActions() {
 
 // POST actions → create { lead_id, title, description?, due_at }. Returns the row.
 export async function createAction(payload) {
-  const res = await fetch(ACTIONS_URL, {
+  const res = await apiFetch(ACTIONS_URL, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -111,7 +113,7 @@ export async function createAction(payload) {
 
 // PATCH actions → edit/complete/reopen by id. Returns the updated row.
 export async function updateAction(id, fields) {
-  const res = await fetch(ACTIONS_URL, {
+  const res = await apiFetch(ACTIONS_URL, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ id, ...fields }),
@@ -123,7 +125,7 @@ export async function updateAction(id, fields) {
 
 // DELETE actions (id=X). Throws on failure.
 export async function deleteAction(id) {
-  const res = await fetch(`${ACTIONS_URL}&id=${encodeURIComponent(id)}`, { method: "DELETE" });
+  const res = await apiFetch(`${ACTIONS_URL}&id=${encodeURIComponent(id)}`, { method: "DELETE" });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   return data;
@@ -136,7 +138,7 @@ const ARCHIVE_URL = "/api/brandon-store?resource=archive";
 // so the dashboard degrades to "nothing archived" rather than breaking the list.
 export async function getArchived() {
   try {
-    const res = await fetch(ARCHIVE_URL);
+    const res = await apiFetch(ARCHIVE_URL);
     const data = await res.json().catch(() => []);
     if (!res.ok || !Array.isArray(data)) return [];
     return data.map((r) => String(r.lead_id)).filter(Boolean);
@@ -147,7 +149,7 @@ export async function getArchived() {
 
 // POST archive → archive one lead by id (idempotent). Throws on failure.
 export async function addArchived(leadId) {
-  const res = await fetch(ARCHIVE_URL, {
+  const res = await apiFetch(ARCHIVE_URL, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ lead_id: leadId }),
@@ -159,7 +161,7 @@ export async function addArchived(leadId) {
 
 // DELETE archive (lead_id=X) → unarchive one lead. Throws on failure.
 export async function removeArchived(leadId) {
-  const res = await fetch(`${ARCHIVE_URL}&lead_id=${encodeURIComponent(leadId)}`, { method: "DELETE" });
+  const res = await apiFetch(`${ARCHIVE_URL}&lead_id=${encodeURIComponent(leadId)}`, { method: "DELETE" });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   return data;
@@ -177,7 +179,7 @@ const EMAIL_SEGMENTS_URL = "/api/brandon-store?resource=email-segments";
 // soft `unavailable` flag so the UI can show a notice without breaking.
 export async function getEmailCampaigns() {
   try {
-    const res = await fetch(EMAIL_CAMPAIGNS_URL);
+    const res = await apiFetch(EMAIL_CAMPAIGNS_URL);
     const data = await res.json().catch(() => null);
     if (!res.ok || !data) return { campaigns: [], setupNeeded: false, unavailable: true };
     return { campaigns: Array.isArray(data.campaigns) ? data.campaigns : [], setupNeeded: !!data.setupNeeded };
@@ -189,7 +191,7 @@ export async function getEmailCampaigns() {
 // GET suppression → array of suppressed lead ids (strings). [] on any failure.
 export async function getEmailSuppression() {
   try {
-    const res = await fetch(EMAIL_SUPPRESSION_URL);
+    const res = await apiFetch(EMAIL_SUPPRESSION_URL);
     const data = await res.json().catch(() => []);
     if (!res.ok || !Array.isArray(data)) return [];
     return data.map((r) => String(r.lead_id)).filter(Boolean);
@@ -204,7 +206,7 @@ export async function getEmailSuppression() {
 // that only need membership. [] on any failure.
 export async function getEmailSuppressionRows() {
   try {
-    const res = await fetch(EMAIL_SUPPRESSION_URL);
+    const res = await apiFetch(EMAIL_SUPPRESSION_URL);
     const data = await res.json().catch(() => []);
     if (!res.ok || !Array.isArray(data)) return [];
     return data;
@@ -216,7 +218,7 @@ export async function getEmailSuppressionRows() {
 // POST send → { ok, sent, failed, simulated?, setupNeeded? }. Throws on a clean
 // backend error (message surfaced in the UI).
 export async function sendEmailCampaign(payload) {
-  const res = await fetch(EMAIL_SEND_URL, {
+  const res = await apiFetch(EMAIL_SEND_URL, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -231,7 +233,7 @@ export async function sendEmailCampaign(payload) {
 // still shows the computed built-in segments), matching getEmailSuppression.
 export async function getEmailSegments() {
   try {
-    const res = await fetch(EMAIL_SEGMENTS_URL);
+    const res = await apiFetch(EMAIL_SEGMENTS_URL);
     const data = await res.json().catch(() => []);
     if (!res.ok || !Array.isArray(data)) return [];
     return data;
@@ -242,7 +244,7 @@ export async function getEmailSegments() {
 
 // POST upsert → the saved row. Throws on a clean backend error (surfaced in the UI).
 export async function saveEmailSegment(payload) {
-  const res = await fetch(EMAIL_SEGMENTS_URL, {
+  const res = await apiFetch(EMAIL_SEGMENTS_URL, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -254,7 +256,7 @@ export async function saveEmailSegment(payload) {
 
 // DELETE one by id. Throws on a clean backend error.
 export async function deleteEmailSegment(id) {
-  const res = await fetch(`${EMAIL_SEGMENTS_URL}&id=${encodeURIComponent(id)}`, { method: "DELETE" });
+  const res = await apiFetch(`${EMAIL_SEGMENTS_URL}&id=${encodeURIComponent(id)}`, { method: "DELETE" });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   return data;
@@ -266,7 +268,7 @@ export async function deleteEmailSegment(id) {
 const PROPERTIES_URL = "/api/brandon-store?resource=properties";
 export async function getProperties() {
   try {
-    const res = await fetch(PROPERTIES_URL);
+    const res = await apiFetch(PROPERTIES_URL);
     const data = await res.json().catch(() => null);
     if (!res.ok || !data || !Array.isArray(data.properties)) return { properties: [], unavailable: true };
     return { properties: data.properties, unavailable: !!data.unavailable, stale: !!data.stale };
@@ -288,7 +290,7 @@ const contentEditedRecently = () => {
 };
 export async function getContentCalendar() {
   try {
-    const res = await fetch(CONTENT_CALENDAR_URL + (contentEditedRecently() ? "&fresh=1" : ""));
+    const res = await apiFetch(CONTENT_CALENDAR_URL + (contentEditedRecently() ? "&fresh=1" : ""));
     const data = await res.json().catch(() => null);
     if (!res.ok || !data || !Array.isArray(data.posts)) return { posts: [], unavailable: true };
     return { posts: data.posts, unavailable: !!data.unavailable, stale: !!data.stale };
@@ -299,13 +301,13 @@ export async function getContentCalendar() {
 
 // POST one change → the updated post. `op` is move { newDate }, platforms { platforms } or
 // caption { caption }. Throws with Silva OS's own message when it's refused.
-export async function updateContentPost({ op, postId, month, editedBy, ...change }) {
+export async function updateContentPost({ op, postId, month, ...change }) {
   let res;
   try {
-    res = await fetch("/api/brandon-store?resource=content-update", {
+    res = await apiFetch("/api/brandon-store?resource=content-update", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ op, postId, month, editedBy, ...change }),
+      body: JSON.stringify({ op, postId, month, ...change }),
     });
   } catch {
     throw new Error("Couldn't reach the server. Check your connection and try again.");
@@ -324,7 +326,7 @@ const CONTENT_NOTES_URL = "/api/brandon-store?resource=content-notes";
 // renders the calendar if the notes table isn't set up or the request errors.
 export async function getContentNotes() {
   try {
-    const res = await fetch(CONTENT_NOTES_URL);
+    const res = await apiFetch(CONTENT_NOTES_URL);
     const data = await res.json().catch(() => null);
     return Array.isArray(data) ? data : [];
   } catch {
@@ -333,7 +335,7 @@ export async function getContentNotes() {
 }
 // POST → the saved note row. Throws on error so the composer can surface it.
 export async function createContentNote({ note, post_id = null, post_title = null, day = null }) {
-  const res = await fetch(CONTENT_NOTES_URL, {
+  const res = await apiFetch(CONTENT_NOTES_URL, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ note, post_id, post_title, day }),
@@ -344,7 +346,7 @@ export async function createContentNote({ note, post_id = null, post_title = nul
 }
 // PATCH → the updated note row (mark done and/or reply).
 export async function updateContentNote({ id, status, reply }) {
-  const res = await fetch(`${CONTENT_NOTES_URL}&id=${encodeURIComponent(id)}`, {
+  const res = await apiFetch(`${CONTENT_NOTES_URL}&id=${encodeURIComponent(id)}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ id, status, reply }),
@@ -357,7 +359,7 @@ export async function updateContentNote({ id, status, reply }) {
 // ── WhatsApp templates (manager UI) ──
 // GET templates → ALL rows (full shape, incl. inactive). Throws on error.
 export async function getWaTemplates() {
-  const res = await fetch(TEMPLATES_URL);
+  const res = await apiFetch(TEMPLATES_URL);
   const data = await res.json().catch(() => []);
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   return Array.isArray(data) ? data : [];
@@ -365,7 +367,7 @@ export async function getWaTemplates() {
 
 // POST templates → create a template. Returns the created row.
 export async function createWaTemplate(fields) {
-  const res = await fetch(TEMPLATES_URL, {
+  const res = await apiFetch(TEMPLATES_URL, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(fields),
@@ -377,7 +379,7 @@ export async function createWaTemplate(fields) {
 
 // PATCH templates → update a template by id. Returns the updated row.
 export async function updateWaTemplate(id, fields) {
-  const res = await fetch(TEMPLATES_URL, {
+  const res = await apiFetch(TEMPLATES_URL, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ id, ...fields }),
@@ -389,7 +391,7 @@ export async function updateWaTemplate(id, fields) {
 
 // DELETE templates (id=X) → remove a template.
 export async function deleteWaTemplate(id) {
-  const res = await fetch(`${TEMPLATES_URL}&id=${encodeURIComponent(id)}`, { method: "DELETE" });
+  const res = await apiFetch(`${TEMPLATES_URL}&id=${encodeURIComponent(id)}`, { method: "DELETE" });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   return data;
@@ -400,7 +402,7 @@ const GREETINGS_URL = "/api/brandon-store?resource=greetings";
 
 // GET greetings → array of strings. Throws on error.
 export async function getGreetings() {
-  const res = await fetch(GREETINGS_URL);
+  const res = await apiFetch(GREETINGS_URL);
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   return Array.isArray(data.greetings) ? data.greetings : [];
@@ -409,7 +411,7 @@ export async function getGreetings() {
 // POST greetings → replace the whole list (server cleans + requires ≥1).
 // Returns the saved list.
 export async function saveGreetings(greetings) {
-  const res = await fetch(GREETINGS_URL, {
+  const res = await apiFetch(GREETINGS_URL, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ greetings }),
@@ -423,7 +425,7 @@ export async function saveGreetings(greetings) {
 // Returns [] on any failure so the dashboard card degrades gracefully.
 export async function getFollowUps() {
   try {
-    const res = await fetch("/api/follow-ups");
+    const res = await apiFetch("/api/follow-ups");
     const data = await res.json().catch(() => []);
     return res.ok && Array.isArray(data) ? data : [];
   } catch {
@@ -434,7 +436,7 @@ export async function getFollowUps() {
 // POST /api/follow-ups → schedule a follow-up calendar event. Throws with the
 // server's friendly message so the drawer can surface it inline.
 export async function scheduleFollowUp(payload) {
-  const res = await fetch("/api/follow-ups", {
+  const res = await apiFetch("/api/follow-ups", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -449,7 +451,7 @@ export async function getCalendarEvents(startISO, endISO) {
   const qs = new URLSearchParams();
   if (startISO) qs.set("start", startISO);
   if (endISO) qs.set("end", endISO);
-  const res = await fetch(`/api/calendar?${qs.toString()}`);
+  const res = await apiFetch(`/api/calendar?${qs.toString()}`);
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   // New shape: { events, errors } (per-calendar). Tolerate the old bare array.
@@ -459,7 +461,7 @@ export async function getCalendarEvents(startISO, endISO) {
 
 // POST /api/calendar → create an event, returns the created event
 export async function createEvent(event) {
-  const res = await fetch("/api/calendar", {
+  const res = await apiFetch("/api/calendar", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(event),
@@ -471,7 +473,7 @@ export async function createEvent(event) {
 
 // PATCH /api/calendar → update an event by id
 export async function updateEvent(event) {
-  const res = await fetch("/api/calendar", {
+  const res = await apiFetch("/api/calendar", {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(event),
@@ -483,7 +485,7 @@ export async function updateEvent(event) {
 
 // DELETE /api/calendar?id=X → delete an event
 export async function deleteEvent(id) {
-  const res = await fetch(`/api/calendar?id=${encodeURIComponent(id)}`, { method: "DELETE" });
+  const res = await apiFetch(`/api/calendar?id=${encodeURIComponent(id)}`, { method: "DELETE" });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   return data;
@@ -491,7 +493,7 @@ export async function deleteEvent(id) {
 
 // POST /api/ai-reply → { reply } from Ana for a contact's conversation
 export async function aiReply(contactId, message) {
-  const res = await fetch("/api/ai-reply", {
+  const res = await apiFetch("/api/ai-reply", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ contact_id: contactId, message }),
@@ -503,12 +505,12 @@ export async function aiReply(contactId, message) {
 
 // DELETE /api/ai-reply?contact_id=X → clear a conversation's history
 export function clearConversation(contactId) {
-  return fetch(`/api/ai-reply?contact_id=${encodeURIComponent(contactId)}`, { method: "DELETE" });
+  return apiFetch(`/api/ai-reply?contact_id=${encodeURIComponent(contactId)}`, { method: "DELETE" });
 }
 
 // GET /api/conversations → all conversations (with isLead + full threads)
 export async function getConversations() {
-  const res = await fetch("/api/conversations");
+  const res = await apiFetch("/api/conversations");
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const data = await res.json();
   return Array.isArray(data) ? data : [];
@@ -517,7 +519,7 @@ export async function getConversations() {
 // GET /api/conversations?contact_id=X → just that thread's messages
 // (each with its sheet `row`, needed for edit/delete).
 export async function getConversation(contactId) {
-  const res = await fetch(`/api/conversations?contact_id=${encodeURIComponent(contactId)}`);
+  const res = await apiFetch(`/api/conversations?contact_id=${encodeURIComponent(contactId)}`);
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const data = await res.json();
   return Array.isArray(data.messages) ? data.messages : [];
@@ -525,7 +527,7 @@ export async function getConversation(contactId) {
 
 // PATCH /api/conversations → edit a stored message's text
 export async function editMessage({ contactId, row, timestamp, message }) {
-  const res = await fetch("/api/conversations", {
+  const res = await apiFetch("/api/conversations", {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ contact_id: contactId, row, timestamp, message }),
@@ -539,7 +541,7 @@ export async function editMessage({ contactId, row, timestamp, message }) {
 export async function deleteMessage({ contactId, row, timestamp }) {
   const qs = new URLSearchParams({ contact_id: String(contactId), row: String(row) });
   if (timestamp) qs.set("timestamp", timestamp);
-  const res = await fetch(`/api/conversations?${qs.toString()}`, { method: "DELETE" });
+  const res = await apiFetch(`/api/conversations?${qs.toString()}`, { method: "DELETE" });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   return data;
@@ -547,7 +549,7 @@ export async function deleteMessage({ contactId, row, timestamp }) {
 
 // POST /api/conversations → append a message to a thread
 export async function addMessage({ contactId, role, message, timestamp }) {
-  const res = await fetch("/api/conversations", {
+  const res = await apiFetch("/api/conversations", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ contact_id: contactId, role, message, timestamp }),
@@ -561,7 +563,7 @@ export async function addMessage({ contactId, role, message, timestamp }) {
 // DM, resolving the subscriber from a handle or an explicit subscriber_id.
 // On a failed handle lookup the thrown error carries .needSubscriberId = true.
 export async function recoverGenerate({ handle, subscriberId, message }) {
-  const res = await fetch("/api/recover-conversation", {
+  const res = await apiFetch("/api/recover-conversation", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ mode: "generate", handle, subscriber_id: subscriberId, message }),
@@ -578,7 +580,7 @@ export async function recoverGenerate({ handle, subscriberId, message }) {
 // POST /api/recover-conversation (mode "save") → save the (message, reply) pair
 // to the conversation history so live Ana has context next time.
 export async function recoverSave({ subscriberId, message, reply, name, username }) {
-  const res = await fetch("/api/recover-conversation", {
+  const res = await apiFetch("/api/recover-conversation", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ mode: "save", subscriber_id: subscriberId, message, reply, name, username }),
@@ -592,7 +594,7 @@ export async function recoverSave({ subscriberId, message, reply, name, username
 // assistant turn in the conversation history (and stamp the reel origin on the
 // lead), so live Ana has context when the person replies. Returns { status:"ok" }.
 export async function logFlowMessage({ subscriberId, message, name, username, sourceContent, sourceUrl }) {
-  const res = await fetch("/api/log-flow-message", {
+  const res = await apiFetch("/api/log-flow-message", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -612,7 +614,7 @@ export async function logFlowMessage({ subscriberId, message, name, username, so
 // POST /api/convert-lead → promote a conversation into a lead (id = contact_id).
 // Returns { status: "created" | "exists", lead }.
 export async function convertToLead({ contactId, name, username }) {
-  const res = await fetch("/api/convert-lead", {
+  const res = await apiFetch("/api/convert-lead", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ contact_id: contactId, name, username }),
@@ -624,14 +626,14 @@ export async function convertToLead({ contactId, name, username }) {
 
 // GET /api/toggle-ana?subscriber_id=X → { active }
 export async function getAnaState(subscriberId) {
-  const res = await fetch(`/api/toggle-ana?subscriber_id=${encodeURIComponent(subscriberId)}`);
+  const res = await apiFetch(`/api/toggle-ana?subscriber_id=${encodeURIComponent(subscriberId)}`);
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return res.json();
 }
 
 // POST /api/toggle-ana → set Ana active/silenced for a subscriber
 export async function setAnaState(subscriberId, active) {
-  const res = await fetch("/api/toggle-ana", {
+  const res = await apiFetch("/api/toggle-ana", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ subscriber_id: subscriberId, active }),
@@ -650,7 +652,7 @@ export async function setAnaState(subscriberId, active) {
 export async function getAdsInsights(preset = "7d", { force = false } = {}) {
   const q = new URLSearchParams({ resource: "ads-insights", preset });
   if (force) q.set("force", "1");
-  const res = await fetch(`/api/brandon-store?${q.toString()}`);
+  const res = await apiFetch(`/api/brandon-store?${q.toString()}`);
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   return data;

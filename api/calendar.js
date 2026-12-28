@@ -1,4 +1,5 @@
 import { google } from "googleapis";
+import { allowRequest } from "./_session.js";
 import { getCalendarIds } from "./_adapters/googleAuth.js";
 
 // Google Calendar is the single source of truth for scheduling.
@@ -109,6 +110,7 @@ function errorInfo(err) {
 }
 
 export default async function handler(req, res) {
+  if (!allowRequest(req, res)) return; // writes need a signed-in session
   const cal = getCalendarClient();
   if (!cal) {
     return res.status(500).json({ error: "Google Calendar não configurado (GOOGLE_CALENDAR_ID / GOOGLE_SERVICE_ACCOUNT_EMAIL / GOOGLE_PRIVATE_KEY)." });
