@@ -7,6 +7,7 @@ import { recipientsForSegment, findSegment, makeCustomSegment } from "./_adapter
 import { normalizeListings, classifyListing, parseOgImage, extractPublishedSlugs, matchPublishedSlug, SITE_BASE } from "./_adapters/listings.js";
 import { neon } from "@neondatabase/serverless";
 import { renderCampaignEmail } from "./_adapters/emailTemplate.js";
+import { sanitizeContentPost, buildContentWrite, contentWriteUrl, mapContentWriteResult } from "./_adapters/contentUpdate.js";
 import { buildNoteInsert, buildNoteUpdate, noteEmail } from "./_adapters/contentNotes.js";
 import { verifyUnsub, unsubUrl } from "./_emailTokens.js";
 
@@ -1625,39 +1626,27 @@ async function handleProperties(req, res) {
   }
 }
 
-// ── content calendar (Brandon's posting schedule from Silva OS, VIEW-ONLY proxy) ──
-// GET → { posts:[{id,date,status,platforms,type,caption,thumbnailUrl}], count, cached,
+// ── content calendar (Brandon's posting schedule from Silva OS, read proxy) ──
+// GET → { posts:[{id,date,status,platforms,type,title,caption,thumbnailUrl}], count, cached,
 // fetchedAt } | { posts:[], unavailable:true }. Proxies the Silva OS feed (env
 // SILVA_OS_FEED_URL + SILVA_OS_FEED_TOKEN) with a 15-min warm cache (ads-insights
 // spirit). The feed token stays SERVER-SIDE and never reaches the frontend; `portalUrl`
 // from the feed is dropped (Brandon has no Silva OS access — no portal links in the UI).
 // Degrades gracefully: missing env or an unreachable feed → soft `unavailable` notice.
+// ?fresh=1 skips the cache: an edit clears it only in the lambda that made it, so the
+// browser that just edited asks for a fresh read (src/api.js).
 const CONTENT_CACHE_TTL_MS = 15 * 60 * 1000;
 const CONTENT_FETCH_TIMEOUT_MS = 8000;
 let contentCache = null; // { at:number, payload } — survives within one warm lambda
+let contentCacheGen = 0; // bumped by every edit, so a feed read already under way isn't cached after it
 
-// Map a raw feed post to the minimal, safe shape the dashboard renders. Only these
-// fields cross to the frontend; portalUrl and any other feed field are discarded.
-function sanitizeContentPost(p) {
-  const platforms = Array.isArray(p?.platforms) ? p.platforms.map(s).filter(Boolean) : [];
-  const status = s(p?.status).trim().toLowerCase();
-  return {
-    id: s(p?.id),
-    date: s(p?.date).trim() || null,          // ISO date (YYYY-MM-DD…) or null → backlog
-    status: ["scheduled", "published", "failed", "backlog"].includes(status) ? status : "backlog",
-    platforms,
-    type: s(p?.type).trim() || null,
-    caption: s(p?.caption),                   // excerpt only
-    thumbnailUrl: s(p?.thumbnailUrl).trim() || null, // null → UI shows a platform icon
-  };
-}
-
-async function handleContentCalendar(req, res) {
+export async function handleContentCalendar(req, res) {
   if (req.method !== "GET") {
     res.setHeader("Allow", "GET");
     return res.status(405).json({ error: "Method not allowed" });
   }
-  if (contentCache && Date.now() - contentCache.at < CONTENT_CACHE_TTL_MS) {
+  const fresh = s(req.query?.fresh) === "1";
+  if (!fresh && contentCache && Date.now() - contentCache.at < CONTENT_CACHE_TTL_MS) {
     return res.status(200).json({ ...contentCache.payload, cached: true });
   }
   const base = process.env.SILVA_OS_FEED_URL;
@@ -1666,6 +1655,7 @@ async function handleContentCalendar(req, res) {
     return res.status(200).json({ posts: [], count: 0, unavailable: true, reason: "not-configured" });
   }
   const url = base + (base.includes("?") ? "&" : "?") + "client=brandon";
+  const gen = contentCacheGen;
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), CONTENT_FETCH_TIMEOUT_MS);
   try {
@@ -1675,7 +1665,7 @@ async function handleContentCalendar(req, res) {
     const raw = Array.isArray(data) ? data : (Array.isArray(data?.posts) ? data.posts : []);
     const posts = raw.map(sanitizeContentPost).filter((p) => p.id);
     const payload = { posts, count: posts.length, fetchedAt: new Date().toISOString() };
-    contentCache = { at: Date.now(), payload };
+    if (gen === contentCacheGen) contentCache = { at: Date.now(), payload };
     return res.status(200).json({ ...payload, cached: false });
   } catch (e) {
     console.error("[content-calendar] feed fetch failed:", e?.message);
@@ -1684,6 +1674,43 @@ async function handleContentCalendar(req, res) {
   } finally {
     clearTimeout(timer);
   }
+}
+
+// ── content update (move a post, change its platforms, edit its caption) ──
+// POST { op, postId, month?, editedBy, newDate | platforms | caption } → { post } (the same
+// shape as the calendar's) | { error, message }. Proxies Silva OS (env SILVA_OS_WRITE_URL +
+// SILVA_OS_WRITE_TOKEN), which owns every rule; its refusals pass through with their status
+// and words. The token stays SERVER-SIDE. Success drops the calendar cache above.
+const CONTENT_WRITE_TIMEOUT_MS = 15000;
+
+export async function handleContentUpdate(req, res) {
+  if (req.method !== "POST") {
+    res.setHeader("Allow", "POST");
+    return res.status(405).json({ error: "method_not_allowed", message: "Method not allowed" });
+  }
+  const built = buildContentWrite(req.body ?? {});
+  if (built.error) return res.status(400).json(built);
+  const base = s(process.env.SILVA_OS_WRITE_URL).trim();
+  const token = s(process.env.SILVA_OS_WRITE_TOKEN).trim();
+  if (!base || !token) {
+    return res.status(503).json({ error: "not_configured", message: "Editing isn't set up yet." });
+  }
+  let out;
+  try {
+    const r = await fetch(contentWriteUrl(base), {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-write-token": token },
+      body: JSON.stringify(built.payload),
+      signal: AbortSignal.timeout(CONTENT_WRITE_TIMEOUT_MS),
+    });
+    out = mapContentWriteResult(r.status, await r.json().catch(() => null));
+  } catch (e) {
+    console.error("[content-update] write failed:", e?.message);
+    out = mapContentWriteResult(0, null);
+  }
+  // A 502 may still have been saved (a timeout after the write), so it drops the cache too.
+  if (out.status === 200 || out.status === 502) { contentCache = null; contentCacheGen++; }
+  return res.status(out.status).json(out.body);
 }
 
 // ── content notes (Brandon leaves notes/requests on his content calendar) ──
@@ -1870,14 +1897,14 @@ export default async function handler(req, res) {
   if (resource === "properties" && !serverConfig.propertiesEnabled) {
     return res.status(403).json({ error: "Properties aren't available for this client." });
   }
-  // Content calendar (Silva OS posting feed, VIEW-ONLY proxy) and content notes
-  // (Brandon's notes/requests on it) — both brandon-only.
-  if ((resource === "content-calendar" || resource === "content-notes") && !serverConfig.contentEnabled) {
+  // Content calendar (Silva OS posting feed), its edits, and content notes (Brandon's
+  // notes/requests on it) — all brandon-only.
+  if ((resource === "content-calendar" || resource === "content-update" || resource === "content-notes") && !serverConfig.contentEnabled) {
     return res.status(403).json({ error: "The content calendar isn't available for this client." });
   }
-  const KNOWN = ["links", "templates", "greetings", "actions", "archive", "ads-insights", "meta-pull", "email-campaigns", "email-suppression", "email-send", "email-segments", "properties", "content-calendar", "content-notes"];
+  const KNOWN = ["links", "templates", "greetings", "actions", "archive", "ads-insights", "meta-pull", "email-campaigns", "email-suppression", "email-send", "email-segments", "properties", "content-calendar", "content-update", "content-notes"];
   if (!KNOWN.includes(resource)) {
-    return res.status(400).json({ error: "resource inválido (usa 'links', 'templates', 'greetings', 'actions', 'archive', 'ads-insights', 'meta-pull', 'email-campaigns', 'email-suppression', 'email-send', 'email-segments', 'properties', 'content-calendar', 'content-notes' ou 'unsubscribe')." });
+    return res.status(400).json({ error: "resource inválido (usa 'links', 'templates', 'greetings', 'actions', 'archive', 'ads-insights', 'meta-pull', 'email-campaigns', 'email-suppression', 'email-send', 'email-segments', 'properties', 'content-calendar', 'content-update', 'content-notes' ou 'unsubscribe')." });
   }
 
   // Properties reads the external Neon DB, not Supabase — route it before the Supabase
@@ -1899,6 +1926,15 @@ export default async function handler(req, res) {
     } catch (err) {
       console.error("brandon-store [content-calendar] error:", err?.message || err);
       return res.status(200).json({ posts: [], count: 0, unavailable: true, reason: "error" });
+    }
+  }
+
+  if (resource === "content-update") {
+    try {
+      return await handleContentUpdate(req, res);
+    } catch (err) {
+      console.error("brandon-store [content-update] error:", err?.message || err);
+      return res.status(500).json({ error: "error", message: "Something went wrong. Try again." });
     }
   }
 

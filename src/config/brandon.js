@@ -412,7 +412,7 @@ export default {
     adsInsights: true,  // "Ads" page — Meta Ads creative performance × lead quality (api/brandon-store.js?resource=ads-insights)
     emailsEnabled: true, // "Emails" page — audience segments + manual broadcast campaigns via Resend (api/brandon-store.js?resource=email-*)
     propertiesEnabled: true, // "Properties" page — live BSV listings from the external Neon DB (api/brandon-store.js?resource=properties)
-    contentEnabled: true, // "Content" page — Brandon's posting calendar, VIEW-ONLY proxy of the Silva OS feed (api/brandon-store.js?resource=content-calendar)
+    contentEnabled: true, // "Content" page — Brandon's posting calendar from Silva OS (api/brandon-store.js?resource=content-calendar), with limited edits (content-update)
     styledSelects: true, // custom <select> chevron with right padding (src/selectStyle.js) — brandon UI only
   },
 

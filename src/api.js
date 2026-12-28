@@ -275,19 +275,47 @@ export async function getProperties() {
   }
 }
 
-// ── content calendar (Brandon's posting schedule, proxied VIEW-ONLY from Silva OS) ──
-// GET → { posts:[{id,date,status,platforms,type,caption,thumbnailUrl}], unavailable?:bool }.
+// ── content calendar (Brandon's posting schedule, proxied from Silva OS) ──
+// GET → { posts:[{id,date,status,platforms,type,title,caption,thumbnailUrl}], unavailable?:bool }.
 // Any failure → empty + `unavailable` so the Content tab shows a soft notice, never breaks.
 const CONTENT_CALENDAR_URL = "/api/brandon-store?resource=content-calendar";
+// The server caches the calendar for 15 min per lambda, and an edit clears it only in the
+// one that handled it. So for that long after an edit, this browser asks for a fresh read.
+const CONTENT_EDITED_KEY = "content_edited_at";
+const CONTENT_FRESH_MS = 15 * 60 * 1000;
+const contentEditedRecently = () => {
+  try { return Date.now() - Number(localStorage.getItem(CONTENT_EDITED_KEY) || 0) < CONTENT_FRESH_MS; } catch { return false; }
+};
 export async function getContentCalendar() {
   try {
-    const res = await fetch(CONTENT_CALENDAR_URL);
+    const res = await fetch(CONTENT_CALENDAR_URL + (contentEditedRecently() ? "&fresh=1" : ""));
     const data = await res.json().catch(() => null);
     if (!res.ok || !data || !Array.isArray(data.posts)) return { posts: [], unavailable: true };
     return { posts: data.posts, unavailable: !!data.unavailable, stale: !!data.stale };
   } catch {
     return { posts: [], unavailable: true };
   }
+}
+
+// POST one change → the updated post. `op` is move { newDate }, platforms { platforms } or
+// caption { caption }. Throws with Silva OS's own message when it's refused.
+export async function updateContentPost({ op, postId, month, editedBy, ...change }) {
+  let res;
+  try {
+    res = await fetch("/api/brandon-store?resource=content-update", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ op, postId, month, editedBy, ...change }),
+    });
+  } catch {
+    throw new Error("Couldn't reach the server. Check your connection and try again.");
+  }
+  const data = await res.json().catch(() => null);
+  if (res.ok || res.status === 502) {
+    try { localStorage.setItem(CONTENT_EDITED_KEY, String(Date.now())); } catch { /* private mode */ }
+  }
+  if (!res.ok || !data?.post) throw new Error(data?.message || "Couldn't save the change.");
+  return data.post;
 }
 
 // ── content notes (Brandon's notes/requests on the content calendar) ──

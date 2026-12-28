@@ -3,9 +3,12 @@ import * as api from "../api";
 import LoadingBar from "../components/LoadingBar";
 import { GOLD } from "../constants";
 import { ymd, addMonths, startOfWeekMon, addDays } from "../calendarUtils";
+import { canEditPost, readOnlyReason, lisbonToday, isPastDay, withDay, postMonth, samePost, platformChoices, samePlatforms } from "../contentEdit";
 
-// Brandon-only "Content" page: a VIEW-ONLY month calendar of Brandon's posting
-// schedule, proxied from Silva OS (api/brandon-store.js?resource=content-calendar).
+// Brandon-only "Content" page: a month calendar of Brandon's posting schedule, proxied
+// from Silva OS (api/brandon-store.js?resource=content-calendar). Three edits only, saved
+// in Silva OS (resource=content-update): drag a post to another day (desktop), change its
+// platforms, edit its caption. Silva OS checks them; its messages are shown as they come.
 // Brandon has no Silva OS access, so there are NO links to the portal anywhere here.
 // Brandon can leave notes/requests on posts, days, or in general; Daniel gets an
 // email per note (api?resource=content-notes) and marks them done. English UI, glass
@@ -76,12 +79,14 @@ function useMinWidth(bp) {
 
 // The logged-in dashboard user. Daniel is the admin who receives the note emails and
 // marks them done; Brandon (and anyone else) can create notes but not resolve them.
-function readIsAdmin() {
+function readUserName() {
   try {
-    const u = JSON.parse(localStorage.getItem("sw_places_user") || "null");
-    return (u?.name || "").trim().toLowerCase() === "daniel";
-  } catch { return false; }
+    return (JSON.parse(localStorage.getItem("sw_places_user") || "null")?.name || "").trim();
+  } catch { return ""; }
 }
+
+// What to call a post: its title, else the start of its caption.
+const postName = (p) => p.title || p.caption;
 
 // ── small shared bits ────────────────────────────────────────────────────────
 const PLATFORM_ABBR = {
@@ -261,21 +266,89 @@ function ModalShell({ children, onClose, width = 420 }) {
   }, [onClose]);
   return (
     <div onClick={onClose} role="presentation" style={{ position: "fixed", inset: 0, background: "rgba(10,10,10,0.45)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16, zIndex: 1000 }}>
-      <div onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" style={{ ...card, width: `min(${width}px, 100%)`, maxHeight: "88vh", overflow: "auto", padding: 0 }}>
+      <div onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" style={{ ...card, background: "var(--pop-bg, #fff)", width: `min(${width}px, 100%)`, maxHeight: "88vh", overflow: "auto", padding: 0 }}>
         {children}
       </div>
     </div>
   );
 }
 
-// ── post detail popover (thumbnail + meta + notes) ──
-function PostPopover({ post, notes, isAdmin, onCreate, onUpdate, onClose }) {
-  if (!post) return null;
+// ── platforms + caption editor (post popover) ──
+const PLATFORM_NAME = { instagram: "Instagram", facebook: "Facebook", tiktok: "TikTok", youtube: "YouTube", linkedin: "LinkedIn" };
+const CAPTION_MAX = 10000; // Silva OS's own limit
+const fieldLabel = { fontSize: 12, fontWeight: 700, color: muted, margin: "0 0 6px" };
+
+function PostEditor({ post, onSave, onDone, onDirty }) {
+  const isStory = typeLabel(post.type) === "STORY";
+  const [platforms, setPlatforms] = useState(post.platforms);
+  const [caption, setCaption] = useState(post.caption);
+  const [busy, setBusy] = useState(false);
+  const platformsChanged = !samePlatforms(platforms, post.platforms);
+  const captionChanged = !isStory && caption !== post.caption;
+  const dirty = platformsChanged || captionChanged;
+  useEffect(() => { onDirty(dirty); return () => onDirty(false); }, [dirty, onDirty]);
+
+  const toggle = (name) => setPlatforms((l) => (l.includes(name) ? l.filter((x) => x !== name) : [...l, name]));
+  const save = async () => {
+    if (busy) return;
+    if (!dirty) { onDone(); return; }
+    setBusy(true);
+    const ok = await onSave(post, { ...(captionChanged ? { caption } : {}), ...(platformsChanged ? { platforms } : {}) });
+    setBusy(false);
+    if (ok) onDone(); // refused: stay open with what was typed
+  };
+  const off = busy || platforms.length === 0;
+  return (
+    <div style={{ marginBottom: 16 }}>
+      <p style={fieldLabel}>Platforms</p>
+      <div role="group" aria-label="Platforms" style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 14 }}>
+        {platformChoices(post).map((name) => {
+          const on = platforms.includes(name);
+          return (
+            <button key={name} type="button" aria-pressed={on} disabled={busy} onClick={() => toggle(name)}
+              style={{ display: "inline-flex", alignItems: "center", gap: 6, minHeight: 38, padding: "0 12px", borderRadius: 999, fontSize: 13, fontWeight: 600, fontFamily: "inherit", cursor: busy ? "default" : "pointer", color: on ? "var(--text, #111)" : muted, background: on ? GOLD + "2E" : "var(--surface-2, white)", border: `1px solid ${on ? GOLD : "var(--border, #E5E5E5)"}` }}>
+              <span aria-hidden="true" style={{ width: 12, textAlign: "center" }}>{on ? "✓" : "+"}</span>{PLATFORM_NAME[name] || name}
+            </button>
+          );
+        })}
+      </div>
+      {isStory ? (
+        <p style={{ fontSize: 12.5, color: muted, margin: "0 0 12px" }}>Stories have no caption.</p>
+      ) : (
+        <label style={{ display: "block" }}>
+          <span style={{ ...fieldLabel, display: "block" }}>Caption</span>
+          <textarea value={caption} onChange={(e) => setCaption(e.target.value)} disabled={busy} maxLength={CAPTION_MAX} rows={8}
+            placeholder="Write the caption…" style={{ ...inputStyle, fontSize: 16, lineHeight: 1.45 }} />
+        </label>
+      )}
+      <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 8, marginTop: 8 }}>
+        {platforms.length === 0 && <span style={{ fontSize: 12, color: muted, marginRight: "auto" }}>Choose at least one platform.</span>}
+        <button type="button" onClick={onDone} disabled={busy} style={ghostBtn({ minHeight: 38 })}>Cancel</button>
+        <button type="button" onClick={save} disabled={off} style={primaryBtn({ minHeight: 38, opacity: off ? 0.5 : 1, cursor: off ? "default" : "pointer" })}>{busy ? "Saving…" : "Save"}</button>
+      </div>
+    </div>
+  );
+}
+
+// ── post detail popover (thumbnail + meta + edit + notes) ──
+function PostPopover({ post, notes, isAdmin, onCreate, onUpdate, onSave, onClose }) {
+  const [editing, setEditing] = useState(false);
+  const dirtyRef = useRef(false);
+  const setDirty = useCallback((d) => { dirtyRef.current = d; }, []);
+  // A stray tap outside (or Esc) never throws away a half-written caption unasked.
+  const close = useCallback(() => {
+    if (dirtyRef.current && !window.confirm("Discard your changes?")) return;
+    onClose();
+  }, [onClose]);
   const st = statusOf(post);
   const dateLabel = post.date ? new Date(post.date.slice(0, 10) + "T00:00:00").toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric" }) : "Not scheduled";
   const scoped = notes.filter((n) => n.post_id === post.id);
+  const locked = readOnlyReason(post);
+  // With no title of its own, the feed sends the caption's start: don't show it twice.
+  const flat = (v) => v.replace(/\s+/g, " ").trim();
+  const showTitle = post.title && !flat(post.caption).startsWith(flat(post.title).replace(/(…|\.\.\.)$/, "").trim());
   return (
-    <ModalShell onClose={onClose}>
+    <ModalShell onClose={close}>
       <div style={{ position: "relative", width: "100%", aspectRatio: "1.6", background: "var(--surface-2, #F3F4F6)", borderTopLeftRadius: 16, borderTopRightRadius: 16, overflow: "hidden", display: "flex", alignItems: "center", justifyContent: "center" }}>
         {post.thumbnailUrl
           ? <img src={post.thumbnailUrl} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} onError={(e) => { e.currentTarget.style.display = "none"; }} />
@@ -286,17 +359,26 @@ function PostPopover({ post, notes, isAdmin, onCreate, onUpdate, onClose }) {
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
           {post.platforms.map((p, i) => <PlatformBadge key={i} name={p} color={st.color} size={18} />)}
           {post.type && <span style={{ fontSize: 11, fontWeight: 700, color: muted, textTransform: "uppercase", letterSpacing: 0.4 }}>{post.type}</span>}
+          {!locked && !editing && <button type="button" onClick={() => setEditing(true)} style={ghostBtn({ marginLeft: "auto", minHeight: 38, fontWeight: 600 })}>Edit</button>}
         </div>
         <p style={{ fontSize: 12, color: faint, margin: "0 0 8px" }}>{dateLabel}</p>
-        <p style={{ fontSize: 14, lineHeight: 1.5, color: "var(--text, #111)", margin: "0 0 16px", whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
-          {post.caption || <span style={{ color: faint, fontStyle: "italic" }}>No caption yet.</span>}
-        </p>
+        {showTitle && <p style={{ fontSize: 15, fontWeight: 700, lineHeight: 1.35, color: "var(--text, #111)", margin: "0 0 8px", wordBreak: "break-word" }}>{post.title}</p>}
+        {editing && !locked ? (
+          <PostEditor post={post} onSave={onSave} onDone={() => setEditing(false)} onDirty={setDirty} />
+        ) : (
+          <>
+            <p style={{ fontSize: 14, lineHeight: 1.5, color: "var(--text, #111)", margin: "0 0 16px", whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
+              {post.caption || <span style={{ color: faint, fontStyle: "italic" }}>No caption yet.</span>}
+            </p>
+            {locked && <p style={{ fontSize: 12.5, color: muted, margin: "-6px 0 16px" }}>{locked}</p>}
+          </>
+        )}
         <div style={{ borderTop: "1px solid var(--border-soft, #F0F0F0)", paddingTop: 12 }}>
-          <NotesSection title={`Notes${scoped.length ? ` (${scoped.length})` : ""}`} notes={scoped} scope={{ post_id: post.id, post_title: post.caption || null }} isAdmin={isAdmin} onCreate={onCreate} onUpdate={onUpdate} />
+          <NotesSection title={`Notes${scoped.length ? ` (${scoped.length})` : ""}`} notes={scoped} scope={{ post_id: post.id, post_title: postName(post) || null }} isAdmin={isAdmin} onCreate={onCreate} onUpdate={onUpdate} />
         </div>
       </div>
       <div style={{ padding: "0 16px 16px", textAlign: "right" }}>
-        <button onClick={onClose} style={ghostBtn()}>Close</button>
+        <button onClick={close} style={ghostBtn()}>Close</button>
       </div>
     </ModalShell>
   );
@@ -333,28 +415,44 @@ function DayPopover({ dayKey, posts, notes, isAdmin, onCreate, onUpdate, onOpenP
 // dot. The card is a flex child that shares the cell's fixed post-area, so a 2-post day
 // COMPRESSES the image band instead of making the week's row taller. `dense` (2+ posts)
 // trims the title to one line and shrinks the image band's floor.
-function PostCard({ post, notes, dense, onClick }) {
+// Drag follows the Pipeline kanban's HTML5 pattern; only a post that can change is draggable.
+function PostCard({ post, notes, dense, onClick, drag }) {
   const st = statusOf(post);
   const scoped = notes.filter((n) => n.post_id === post.id);
   const label = typeLabel(post.type);
   const abbr = post.platforms.length ? post.platforms.map(platformAbbr).join(" ") : "";
   const meta = abbr ? `${label} · ${abbr}` : label;
+  const saving = drag.isSaving(post);
+  const movable = canEditPost(post) && !saving;
   return (
-    <div onClick={(e) => { e.stopPropagation(); onClick(post); }} title={post.caption || meta}
-      style={{ flex: "1 1 0", minHeight: 0, display: "flex", flexDirection: "column", border: `1px solid ${st.border}`, borderLeft: `3px solid ${st.color}`, borderRadius: 7, overflow: "hidden", cursor: "pointer", background: "var(--surface, #fff)" }}>
+    <div
+      draggable={movable}
+      onDragStart={(e) => {
+        if (!movable) return;
+        try {
+          e.dataTransfer.setData("text/plain", post.id);
+          e.dataTransfer.effectAllowed = "move";
+        } catch { /* some browsers restrict dataTransfer during tests */ }
+        drag.start(post);
+      }}
+      onDrag={drag.moving}
+      onDragEnd={drag.end}
+      onClick={(e) => { e.stopPropagation(); if (!drag.justMoved()) onClick(post); }}
+      title={postName(post) || meta}
+      style={{ opacity: saving ? 0.55 : 1, flex: "1 1 0", minHeight: 0, display: "flex", flexDirection: "column", border: `1px solid ${st.border}`, borderLeft: `3px solid ${st.color}`, borderRadius: 7, overflow: "hidden", cursor: movable ? "grab" : "pointer", background: "var(--surface, #fff)" }}>
       {/* Image band — flexes to fill the card. Placeholder base (type label) is always
           present; the image sits on top and hides itself on error (height-stable). */}
       <div style={{ flex: "1 1 0", minHeight: dense ? 14 : 22, position: "relative", overflow: "hidden", background: "linear-gradient(135deg, var(--surface-inset, #EFEBE3), var(--surface-3, #E4DECF))" }}>
         <span style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 8, fontWeight: 800, letterSpacing: 0.3, color: "var(--accent, #8A6D2F)" }}>{label}</span>
         {post.thumbnailUrl && (
-          <img src={post.thumbnailUrl} alt="" loading="lazy"
+          <img src={post.thumbnailUrl} alt="" loading="lazy" draggable={false}
             onError={(e) => { e.currentTarget.style.display = "none"; }}
             style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover" }} />
         )}
       </div>
       {/* Title + meta */}
       <div style={{ flex: "none", padding: "3px 5px 4px", background: st.bg }}>
-        <div style={{ fontSize: 11, fontWeight: 650, lineHeight: 1.22, color: "var(--text, #222)", display: "-webkit-box", WebkitLineClamp: dense ? 1 : 2, WebkitBoxOrient: "vertical", overflow: "hidden", wordBreak: "break-word" }}>{post.caption || "No caption yet."}</div>
+        <div style={{ fontSize: 11, fontWeight: 650, lineHeight: 1.22, color: "var(--text, #222)", display: "-webkit-box", WebkitLineClamp: dense ? 1 : 2, WebkitBoxOrient: "vertical", overflow: "hidden", wordBreak: "break-word" }}>{postName(post) || "No caption yet."}</div>
         <div style={{ display: "flex", alignItems: "center", gap: 4, marginTop: 2, minWidth: 0 }}>
           <StatusDot status={post.status} size={6} />
           <span style={{ fontSize: 9.5, fontWeight: 700, color: muted, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1, minWidth: 0, letterSpacing: 0.2 }}>{meta}</span>
@@ -376,7 +474,7 @@ function PostRow({ post, notes, onClick }) {
           {post.platforms.slice(0, 3).map((p, i) => <PlatformBadge key={i} name={p} color={st.color} size={15} />)}
           {post.type && <span style={{ fontSize: 10, fontWeight: 700, color: faint, textTransform: "uppercase", letterSpacing: 0.3 }}>{post.type}</span>}
         </div>
-        <p style={{ fontSize: 13, color: "var(--text, #111)", margin: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{post.caption || "No caption yet."}</p>
+        <p style={{ fontSize: 13, color: "var(--text, #111)", margin: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{postName(post) || "No caption yet."}</p>
       </div>
       <NoteBadge notes={scoped} />
       <StatusDot status={post.status} />
@@ -385,7 +483,20 @@ function PostRow({ post, notes, onClick }) {
 }
 
 // ── desktop month grid ──
-function MonthGrid({ anchor, byDay, notesByDay, notes, todayKey, onPost, onDay }) {
+function MonthGrid({ anchor, byDay, notesByDay, notes, todayKey, onPost, onDay, onMove, isSaving }) {
+  const dragRef = useRef(null);       // the post being dragged
+  const justDragged = useRef(false);  // guards a click firing right after a drag
+  const [dragging, setDragging] = useState(false); // fades the days it can't go to
+  const [overKey, setOverKey] = useState(null);
+  const minDay = lisbonToday();
+  const drag = {
+    isSaving,
+    justMoved: () => justDragged.current,
+    moving: () => { justDragged.current = true; },
+    // Next tick: restyling the grid inside dragstart makes Chrome drop the drag.
+    start: (post) => { dragRef.current = post; justDragged.current = false; setTimeout(() => { if (dragRef.current) setDragging(true); }, 0); },
+    end: () => { dragRef.current = null; setDragging(false); setOverKey(null); setTimeout(() => { justDragged.current = false; }, 0); },
+  };
   const first = new Date(anchor.getFullYear(), anchor.getMonth(), 1);
   const gridStart = startOfWeekMon(first);
   const cells = Array.from({ length: 42 }, (_, i) => addDays(gridStart, i));
@@ -402,9 +513,27 @@ function MonthGrid({ anchor, byDay, notesByDay, notes, todayKey, onPost, onDay }
           const dayNotes = notesByDay[key] || [];
           const inMonth = d.getMonth() === month;
           const isToday = key === todayKey;
+          const past = isPastDay(key, minDay);
+          const isOver = overKey === key;
+          // Both dragenter and dragover: a quick flick can be released before any dragover.
+          const accept = (e) => {
+            if (!dragRef.current || past) return; // no preventDefault: not a drop target
+            e.preventDefault();
+            e.dataTransfer.dropEffect = "move";
+            if (!isOver) setOverKey(key);
+          };
           return (
             <div key={i} onClick={() => onDay(key)} title="Open day / add a note"
-              style={{ height: CELL_H, border: "1px solid var(--border-soft, #F0F0F0)", borderRadius: 8, padding: 5, background: inMonth ? "var(--surface, white)" : "var(--surface-2, #FAFAF9)", overflow: "hidden", cursor: "pointer", display: "flex", flexDirection: "column" }}>
+              onDragEnter={accept}
+              onDragOver={accept}
+              onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOverKey((k) => (k === key ? null : k)); }}
+              onDrop={(e) => {
+                e.preventDefault();
+                const post = dragRef.current;
+                drag.end();
+                if (post && !past && post.date.slice(0, 10) !== key) onMove(post, key);
+              }}
+              style={{ height: CELL_H, opacity: dragging && past ? 0.35 : 1, transition: "opacity 120ms ease, border-color 120ms ease", border: `1px solid ${isOver ? "var(--accent, #C9A96E)" : "var(--border-soft, #F0F0F0)"}`, borderRadius: 8, padding: 5, background: isOver ? "var(--surface-3, #ECECEC)" : inMonth ? "var(--surface, white)" : "var(--surface-2, #FAFAF9)", overflow: "hidden", cursor: "pointer", display: "flex", flexDirection: "column" }}>
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 3, flex: "none" }}>
                 <NoteBadge notes={dayNotes} />
                 <span style={{ fontSize: 12, fontWeight: isToday ? 700 : 500, color: isToday ? "var(--btn-primary-text, white)" : inMonth ? "var(--text-muted, #333)" : faint, background: isToday ? "var(--btn-primary-bg, #111)" : "transparent", borderRadius: "50%", width: 20, height: 20, display: "flex", alignItems: "center", justifyContent: "center", marginLeft: "auto" }}>{d.getDate()}</span>
@@ -412,7 +541,7 @@ function MonthGrid({ anchor, byDay, notesByDay, notes, todayKey, onPost, onDay }
               {/* Fixed-height post area: up to 2 cards flex to share it (so 2 posts compress,
                   never grow the row), then "+N more". */}
               <div style={{ flex: "1 1 0", minHeight: 0, display: "flex", flexDirection: "column", gap: 3 }}>
-                {posts.slice(0, 2).map((p) => <PostCard key={p.id} post={p} notes={notes} dense={posts.length > 1} onClick={onPost} />)}
+                {posts.slice(0, 2).map((p) => <PostCard key={p.id} post={p} notes={notes} dense={posts.length > 1} onClick={onPost} drag={drag} />)}
                 {posts.length > 2 && <div style={{ flex: "none", fontSize: 10, color: muted, fontWeight: 600, paddingLeft: 2 }}>+{posts.length - 2} more</div>}
               </div>
             </div>
@@ -503,7 +632,8 @@ export default function ContentTab() {
   // measured offset below the tab header.
   const railRowRef = useRef(null);
   const [railRowH, setRailRowH] = useState(null);
-  const isAdmin = useMemo(() => readIsAdmin(), []);
+  const userName = useMemo(() => readUserName(), []);
+  const isAdmin = userName.toLowerCase() === "daniel";
   const [posts, setPosts] = useState([]);
   const [notes, setNotes] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -547,6 +677,55 @@ export default function ContentTab() {
   const createNote = useCallback(async (payload) => { await api.createContentNote(payload); await loadNotes(); }, [loadNotes]);
   const updateNote = useCallback(async (id, status, reply) => { await api.updateContentNote({ id, status, reply }); await loadNotes(); }, [loadNotes]);
 
+  // Edits. The card changes in place from Silva OS's answer; a refusal shows its message.
+  const [toast, setToast] = useState(null); // { text, error }
+  const toastTimer = useRef(null);
+  useEffect(() => () => clearTimeout(toastTimer.current), []);
+  const showToast = useCallback((text, error = false) => {
+    clearTimeout(toastTimer.current);
+    setToast({ text, error });
+    toastTimer.current = setTimeout(() => setToast(null), error ? 7000 : 2500);
+  }, []);
+  const [saving, setSaving] = useState([]); // posts with a move on its way
+  const isSaving = useCallback((p) => saving.some((x) => samePost(x, p)), [saving]);
+  const replacePost = useCallback((next) => {
+    setPosts((l) => l.map((p) => (samePost(p, next) ? next : p)));
+    setSelectedPost((p) => (samePost(p, next) ? next : p));
+  }, []);
+  const send = useCallback((post, op, change) => api.updateContentPost({ op, postId: post.id, month: postMonth(post), editedBy: userName, ...change }), [userName]);
+
+  const movePost = useCallback(async (post, dayKey) => {
+    const moved = withDay(post, dayKey);
+    // Optimistic, matched on the post as it was: a day of another month changes the match.
+    const swap = (from, to) => setPosts((l) => l.map((p) => (samePost(p, from) ? to : p)));
+    swap(post, moved);
+    setSaving((l) => [...l, moved]);
+    try {
+      swap(moved, await send(post, "move", { newDate: dayKey }));
+      showToast("Saved");
+    } catch (e) {
+      swap(moved, post);
+      showToast(e.message, true);
+    } finally {
+      setSaving((l) => l.filter((x) => x !== moved));
+    }
+  }, [send, showToast]);
+
+  // Caption and platforms are two changes in Silva OS: what the first one saved stays even
+  // if the second is refused.
+  const savePost = useCallback(async (post, change) => {
+    try {
+      for (const op of ["caption", "platforms"]) {
+        if (op in change) replacePost(await send(post, op, { [op]: change[op] }));
+      }
+      showToast("Saved");
+      return true;
+    } catch (e) {
+      showToast(e.message, true);
+      return false;
+    }
+  }, [send, replacePost, showToast]);
+
   const dayKey = (p) => (p.date ? p.date.slice(0, 10) : null);
   const byDay = useMemo(() => {
     const m = {};
@@ -577,6 +756,7 @@ export default function ContentTab() {
   const step = (dir) => setAnchor((a) => addMonths(a, dir));
   const goToday = () => { const n = new Date(); setAnchor(n); setSelectedDay(ymd(n)); };
   const title = `${MONTHS[anchor.getMonth()]} ${anchor.getFullYear()}`;
+  const closePost = useCallback(() => setSelectedPost(null), []);
   const openPostFromDay = (p) => { setSelectedDayKey(null); setSelectedPost(p); };
 
   // Backlog body — reused in the desktop right rail (railed) and the below-calendar
@@ -604,7 +784,7 @@ export default function ContentTab() {
     <div>
       <div style={{ marginBottom: 18 }}>
         <h1 style={{ fontSize: 20, fontWeight: 700, color: "var(--text, #111)", margin: 0 }}>Content</h1>
-        <p style={{ fontSize: 13, color: muted, margin: "3px 0 0" }}>Your posting calendar — prepared and scheduled by the Silva Visuals team. Leave a note on any post or day and the team gets it.</p>
+        <p style={{ fontSize: 13, color: muted, margin: "3px 0 0" }}>Your posting calendar — prepared and scheduled by the Silva Visuals team. {isMobile ? "Open a post to change its caption or platforms." : "Drag a post to another day, or open it to change its caption or platforms."} Leave a note on any post or day and the team gets it.</p>
       </div>
 
       <LoadingBar loading={loading} variant={everLoaded ? "mini" : "full"} label="Loading content…">
@@ -646,7 +826,7 @@ export default function ContentTab() {
               // stays put (position:sticky can't be used — see railRowH above).
               <div ref={railRowRef} style={{ display: "flex", gap: 16, alignItems: "stretch", height: railRowH || undefined, minHeight: 440 }}>
                 <div style={{ flex: 1, minWidth: 0, overflowY: "auto", paddingRight: 2 }}>
-                  <MonthGrid anchor={anchor} byDay={byDay} notesByDay={notesByDay} notes={notes} todayKey={todayKey} onPost={setSelectedPost} onDay={setSelectedDayKey} />
+                  <MonthGrid anchor={anchor} byDay={byDay} notesByDay={notesByDay} notes={notes} todayKey={todayKey} onPost={setSelectedPost} onDay={setSelectedDayKey} onMove={movePost} isSaving={isSaving} />
                 </div>
                 <aside style={{ ...card, width: 296, flex: "none", padding: 14, overflowY: "auto" }}>
                   {renderBacklog(true)}
@@ -655,7 +835,7 @@ export default function ContentTab() {
             ) : (
               // Narrow desktop / side-pane: keep the calendar full width, Backlog below.
               <>
-                <MonthGrid anchor={anchor} byDay={byDay} notesByDay={notesByDay} notes={notes} todayKey={todayKey} onPost={setSelectedPost} onDay={setSelectedDayKey} />
+                <MonthGrid anchor={anchor} byDay={byDay} notesByDay={notesByDay} notes={notes} todayKey={todayKey} onPost={setSelectedPost} onDay={setSelectedDayKey} onMove={movePost} isSaving={isSaving} />
                 <div style={{ marginTop: 20 }}>{renderBacklog(false)}</div>
               </>
             )}
@@ -663,8 +843,18 @@ export default function ContentTab() {
         )}
       </LoadingBar>
 
-      {selectedPost && <PostPopover post={selectedPost} notes={notes} isAdmin={isAdmin} onCreate={createNote} onUpdate={updateNote} onClose={() => setSelectedPost(null)} />}
+      {selectedPost && <PostPopover key={selectedPost.id} post={selectedPost} notes={notes} isAdmin={isAdmin} onCreate={createNote} onUpdate={updateNote} onSave={savePost} onClose={closePost} />}
       {selectedDayKey && <DayPopover dayKey={selectedDayKey} posts={byDay[selectedDayKey] || []} notes={notes} isAdmin={isAdmin} onCreate={createNote} onUpdate={updateNote} onOpenPost={openPostFromDay} onClose={() => setSelectedDayKey(null)} />}
+      {toast && (
+        <div role={toast.error ? "alert" : "status"} style={{
+          position: "fixed", left: "50%", transform: "translateX(-50%)",
+          bottom: "calc(20px + env(safe-area-inset-bottom))", zIndex: 1100,
+          background: "var(--pop-bg, #111)", color: "var(--text-strong, white)",
+          border: `1px solid ${toast.error ? "var(--danger, #DC2626)" : "var(--border, transparent)"}`, borderRadius: 12,
+          padding: "12px 16px", boxShadow: "var(--shadow-pop, 0 10px 40px rgba(0,0,0,0.28))",
+          fontSize: 13, lineHeight: 1.4, width: "max-content", maxWidth: "min(420px, calc(100vw - 32px))", boxSizing: "border-box",
+        }}>{toast.text}</div>
+      )}
       {generalOpen && (
         <ModalShell onClose={() => setGeneralOpen(false)}>
           <div style={{ padding: 16 }}>
