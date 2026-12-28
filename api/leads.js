@@ -1,12 +1,27 @@
 import adapter from "./_adapters/index.js";
 import { allowRequest } from "./_session.js";
+import { CLIENT } from "./_config.js";
 import { notifyOnNewContact } from "./_notify.js";
 import { waitUntil } from "@vercel/functions";
 
+// SW Places' landing pages (guia-jovem, t2-portimao-landing) send their form here from their
+// own servers, with no sign-in. So on swplaces a POST with no Authorization header may add a
+// lead, and only that: contact fields, cut to size, never an id, status or username, and
+// nothing read back. The dashboard always sends the header (src/session.js), so an ended
+// session is refused, not taken for a form.
+const FORM_FIELDS = { name: 120, phone: 40, email: 120, budget: 40, intention: 40, source: 60, notes: 500 };
+const isForm = (req) => CLIENT === "swplaces" && req.method === "POST" && !req.headers?.authorization;
+const formLead = (b) => Object.fromEntries(Object.entries(FORM_FIELDS).map(([k, max]) =>
+  [k, ["string", "number"].includes(typeof b?.[k]) ? String(b[k]).trim().slice(0, max) : ""]));
+
 // Thin handler: validate request → call the data adapter → return response.
 // All Google Sheets logic lives in api/_adapters/sheets.js.
-export default async function handler(req, res) {
-  if (!allowRequest(req, res)) return; // writes need a signed-in session
+export default (req, res) => handleLeads(req, res, adapter);
+
+// Exported for tests, which pass their own data source.
+export async function handleLeads(req, res, adapter) {
+  const form = isForm(req);
+  if (!form && !allowRequest(req, res)) return; // needs a signed-in session
   const ctx = adapter.getContext();
   if (!ctx) {
     return res.status(500).json({
@@ -20,14 +35,14 @@ export default async function handler(req, res) {
     }
 
     if (req.method === "POST") {
-      const b = req.body ?? {};
-      if (!b.name && !b.email) {
+      const b = form ? formLead(req.body) : req.body ?? {};
+      if (!b.name && !b.email && !(form && b.phone)) {
         return res.status(400).json({ error: "Lead precisa de pelo menos nome ou email." });
       }
       const created = await adapter.addLead(ctx, b);
       // Fresh manual creation (before=null): notify only if it already has a contact.
       waitUntil(notifyOnNewContact(null, created));
-      return res.status(201).json(created);
+      return res.status(201).json(form ? { ok: true } : created);
     }
 
     if (req.method === "PATCH") {

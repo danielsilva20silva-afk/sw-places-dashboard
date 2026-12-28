@@ -4,7 +4,7 @@ import { allowRequest } from "./_session.js";
 // Thin handler: validate request → call the data adapter → return response.
 // All Google Sheets logic lives in api/_adapters/sheets.js.
 export default async function handler(req, res) {
-  if (!allowRequest(req, res)) return; // writes need a signed-in session
+  if (!allowRequest(req, res)) return; // needs a signed-in session
   const ctx = adapter.getContext();
   if (!ctx) {
     return res.status(500).json({ error: "Fonte de dados não configurada." });

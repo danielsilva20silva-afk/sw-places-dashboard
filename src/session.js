@@ -1,6 +1,6 @@
 // The signed-in session: { name, token, exp } from the server (api/_session.js), kept in
 // localStorage until it expires or the user logs out. Every API call carries the token;
-// the server refuses writes without a valid one.
+// the server refuses reads and writes without a valid one.
 const KEY = "sw_places_user";
 export const SESSION_ENDED = "dashboard-session-ended";
 const DEV = !!import.meta.env?.DEV; // plain `vite` serves no /api: the UI preview needs no token
@@ -38,8 +38,10 @@ export async function signIn(email, password) {
 // fetch for our own API: adds the token, and sends the app back to the sign-in page when
 // the server says the session is over (App listens). The caller still gets the response.
 export async function apiFetch(url, options = {}) {
-  const token = readSession()?.token;
-  const res = await fetch(url, token ? { ...options, headers: { ...options.headers, Authorization: `Bearer ${token}` } } : options);
+  // Always a header, even with no session left: api/leads.js takes a POST without one for a
+  // landing page's form.
+  const token = readSession()?.token || "none";
+  const res = await fetch(url, { ...options, headers: { ...options.headers, Authorization: `Bearer ${token}` } });
   if (res.status === 401) {
     const data = await res.clone().json().catch(() => null);
     if (data?.code === "session_required") {

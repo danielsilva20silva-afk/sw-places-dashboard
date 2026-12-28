@@ -49,4 +49,6 @@ test("calls carry the token; only session_required ends the session", async () =
   assert.equal((await res.json()).message, "Bye"); // the caller can still read it
   assert.equal(ended, 1);
   assert.equal(readSession(), null);
+  await apiFetch("/api/leads", { method: "POST" }); // no session left: still a header
+  assert.equal(sent.at(-1).init.headers.Authorization, "Bearer none");
 });

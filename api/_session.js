@@ -3,13 +3,13 @@ import { CLIENT } from "./_config.js";
 
 /* global process, Buffer */ // Node serverless runtime.
 
-// Dashboard sign-in and the check every write goes through. Leading underscore → not a
+// Dashboard sign-in and the check every read and write goes through. Leading underscore → not a
 // serverless function of its own; the sign-in itself is brandon-store?resource=session.
 //
 // ENV, per deployment (make both with `node scripts/dashboard-users.mjs`):
 //   DASHBOARD_SESSION_SECRET  signs the session tokens (32+ characters)
 //   DASHBOARD_USERS           JSON [{ name, email, hash }], hash = scrypt, never a password
-// Without them nobody can sign in and every write is refused: it fails closed.
+// Without them nobody can sign in and every request is refused: it fails closed.
 //
 // A token is v1.<payload>.<HMAC-SHA256>, payload = { n: name, c: client, k, exp }. `k` ties it
 // to the user's current password hash, so a new password (or removing the user) ends their
@@ -90,10 +90,11 @@ const TEXT = EN
 // `code` is what the browser acts on; the words are in both fields its helpers read.
 const refuse = (res, status, code, text) => { res.status(status).json({ error: text, message: text, code }); };
 
-// Call first in a handler. Reads pass; anything else needs a session. Returns false once it
+// Call first in a handler: reads and writes both need a session. Returns false once it
 // has answered the request itself. The session is left on req.session.
 export function allowRequest(req, res) {
-  if (["GET", "HEAD", "OPTIONS"].includes(req.method)) return true;
+  if (req.method === "OPTIONS") return true; // carries no data
+  res.setHeader("Cache-Control", "private, no-store"); // never a shared copy that skips this check
   if (!isConfigured()) { refuse(res, 503, "session_not_configured", TEXT.off); return false; }
   req.session = readSession(req);
   if (!req.session) { refuse(res, 401, "session_required", TEXT.required); return false; }

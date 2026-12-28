@@ -56,7 +56,7 @@ async function summarize(sheets, spreadsheetId, apiKey, contactId) {
 }
 
 export default async function handler(req, res) {
-  if (!allowRequest(req, res)) return; // writes need a signed-in session
+  if (!allowRequest(req, res)) return; // needs a signed-in session
   if (req.method !== "POST") {
     res.setHeader("Allow", "POST");
     return res.status(405).json({ error: "Method not allowed" });

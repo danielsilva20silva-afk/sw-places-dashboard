@@ -34,16 +34,19 @@ parte o fluxo). Disparos: lead convertido manualmente (`convert-lead`) e lead
 criado à mão com contacto (`leads` POST). O disparo no fluxo da Ana
 (`ai-reply.js`, ficheiro congelado) está pendente de decisão.
 
-## Sign-in and protected writes
+## Sign-in and protected data
 
 - `POST /api/brandon-store?resource=session` checks the email and password on the server and
   returns a signed token (30 days, `api/_session.js`). The browser keeps it and sends it as
   `Authorization: Bearer …` on every API call (`apiFetch` in `src/session.js`).
-- Every write needs that token, for both clients: start a new function's handler with
+- Every read and write needs that token, for both clients: start a new function's handler with
   `if (!allowRequest(req, res)) return;`. `brandon-store` does it once for all its resources.
   A test fails if a function is neither protected nor on the exempt list.
 - Not behind it: `unsubscribe` (its own link token), `meta-pull` and `admin-backfill-usernames`
-  (their own secrets), `ai-reply` and `log-flow-message` (called by ManyChat). Reads are open.
+  (their own secrets), `ai-reply` and `log-flow-message` (called by ManyChat), the Apps
+  Script's `templates` read (`WA_TEMPLATES_TOKEN`) and `ads-insights` (ad figures only).
+- On swplaces the landing pages (guia-jovem, t2-portimao-landing) add leads with a `POST
+  /api/leads` without an Authorization header: contact fields only, nothing read back.
 - Env, on each Vercel project: `DASHBOARD_USERS` and `DASHBOARD_SESSION_SECRET`, both made by
-  `node scripts/dashboard-users.mjs`. Without them nobody can sign in or write. Never put a
+  `node scripts/dashboard-users.mjs`. Without them nobody can sign in, read or save. Never put a
   password in the code: this repository and the browser bundle are public.

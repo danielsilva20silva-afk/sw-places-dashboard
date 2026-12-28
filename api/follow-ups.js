@@ -56,7 +56,7 @@ function calErr(err) {
 }
 
 export default async function handler(req, res) {
-  if (!allowRequest(req, res)) return; // writes need a signed-in session
+  if (!allowRequest(req, res)) return; // needs a signed-in session
   // Gate 1: feature enabled for this client?
   if (!serverConfig.followups) {
     return res.status(403).json({ error: "Follow-ups não estão disponíveis para este cliente." });

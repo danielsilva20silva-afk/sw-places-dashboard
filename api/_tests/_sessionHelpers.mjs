@@ -14,4 +14,4 @@ export const EXEMPT = {
   "admin-backfill-usernames.js": "its own x-admin-token",
   "brandon-store.js": "checked resource by resource",
 };
-export const WRITES = ["POST", "PUT", "PATCH", "DELETE"];
+export const METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"];

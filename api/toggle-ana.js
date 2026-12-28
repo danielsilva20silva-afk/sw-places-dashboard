@@ -56,7 +56,7 @@ async function setMuted(sheets, spreadsheetId, id, muted) {
 }
 
 export default async function handler(req, res) {
-  if (!allowRequest(req, res)) return; // writes need a signed-in session
+  if (!allowRequest(req, res)) return; // needs a signed-in session
   const ctx = getSheetsClient();
   if (!ctx) {
     return res.status(500).json({ error: "Google Sheets não configurado." });

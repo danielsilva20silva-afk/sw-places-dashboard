@@ -1919,9 +1919,13 @@ export default async function handler(req, res) {
     return res.status(400).json({ error: "resource inválido (usa 'links', 'templates', 'greetings', 'actions', 'archive', 'ads-insights', 'meta-pull', 'email-campaigns', 'email-suppression', 'email-send', 'email-segments', 'properties', 'content-calendar', 'content-update', 'content-notes' ou 'unsubscribe')." });
   }
 
-  // Every write needs a signed-in session, new resources included. Only meta-pull is left
-  // out: schedulers call it, with their own secret (checked inside handleMetaPull).
-  if (resource !== "meta-pull" && !allowRequest(req, res)) return;
+  // Reads and writes need a signed-in session, new resources included. Left out: meta-pull
+  // and the Apps Script's templates read (each checks its own secret in its handler), and
+  // ads-insights' GET (ad figures, no lead's data), which is public on purpose.
+  const ownAuth = resource === "meta-pull"
+    || (req.method === "GET" && resource === "templates" && req.query?.token !== undefined)
+    || (req.method === "GET" && resource === "ads-insights");
+  if (!ownAuth && !allowRequest(req, res)) return;
 
   // Properties reads the external Neon DB, not Supabase — route it before the Supabase
   // context check so it works independently (and degrades on its own if Neon is unset).

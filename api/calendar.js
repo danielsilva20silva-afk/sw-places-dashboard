@@ -110,7 +110,7 @@ function errorInfo(err) {
 }
 
 export default async function handler(req, res) {
-  if (!allowRequest(req, res)) return; // writes need a signed-in session
+  if (!allowRequest(req, res)) return; // needs a signed-in session
   const cal = getCalendarClient();
   if (!cal) {
     return res.status(500).json({ error: "Google Calendar não configurado (GOOGLE_CALENDAR_ID / GOOGLE_SERVICE_ACCOUNT_EMAIL / GOOGLE_PRIVATE_KEY)." });
