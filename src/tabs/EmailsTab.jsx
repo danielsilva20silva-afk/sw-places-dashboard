@@ -158,10 +158,14 @@ export default function EmailsTab({ leads = [], suppressedIds }) {
               }}>{label}</button>
             ))}
           </div>
-          {view === "segments" && (
-            <button onClick={() => setSegModal({ initial: null })} style={{ border: "1px solid var(--border, #E0DCD2)", background: "var(--surface-2, #fff)", color: "var(--text, #111)", cursor: "pointer", borderRadius: 10, padding: "8px 15px", fontSize: 13, fontWeight: 650 }}>+ New segment</button>
+          {/* ONE contextual primary action in a fixed-width slot (minWidth), so switching
+              views never shifts the toggle. From Segments, a campaign can still be started
+              from each segment card's "New campaign →". */}
+          {view === "segments" ? (
+            <button onClick={() => setSegModal({ initial: null })} style={{ border: "none", background: GOLD, color: "#1a1505", cursor: "pointer", borderRadius: 10, padding: "8px 15px", fontSize: 13, fontWeight: 700, minWidth: 150, textAlign: "center" }}>+ New segment</button>
+          ) : (
+            <button onClick={() => openModal(null)} style={{ border: "none", background: GOLD, color: "#1a1505", cursor: "pointer", borderRadius: 10, padding: "8px 15px", fontSize: 13, fontWeight: 700, minWidth: 150, textAlign: "center" }}>+ New campaign</button>
           )}
-          <button onClick={() => openModal(null)} style={{ border: "none", background: GOLD, color: "#1a1505", cursor: "pointer", borderRadius: 10, padding: "8px 15px", fontSize: 13, fontWeight: 700 }}>+ New campaign</button>
         </div>
       </div>
 

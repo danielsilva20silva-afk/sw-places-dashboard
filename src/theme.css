@@ -197,6 +197,14 @@
 :root[data-theme="brandon-dark"] body { background: #14140F; }
 :root[data-theme="brandon-light"] body { background: #EBEEF5; }
 
+/* Always reserve the page scrollbar gutter, so content never shifts horizontally when a
+   view/tab toggles between scrolling and not (e.g. Emails Segments ↔ Campaigns).
+   `overflow-y: scroll` keeps the root a scroll container so the gutter is reserved even
+   when content fits (scrollbar-gutter alone is ignored on the default `overflow: visible`
+   root); the themed track is transparent, so no empty groove shows. Gated — swplaces
+   keeps the browser default. */
+:root[data-theme^="brandon-"] { scrollbar-gutter: stable; overflow-y: scroll; }
+
 /* Themed scrollbars (gated — swplaces keeps the browser default) */
 :root[data-theme^="brandon-"] ::-webkit-scrollbar { width: 10px; height: 10px; }
 :root[data-theme^="brandon-"] ::-webkit-scrollbar-thumb {
