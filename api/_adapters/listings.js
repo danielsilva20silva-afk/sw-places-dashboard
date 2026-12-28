@@ -147,19 +147,48 @@ export function normalizeListing(row) {
     suites: row?.suites ?? null,
     areaBuilt: row?.area_construida ?? null,    // m² built
     exclusive: !!row?.exclusivo,
-    status,                                     // on_market | under_offer | off_market
-    isPublic: status !== "off_market",          // appears on the public site
+    status,                                     // on_market | under_offer | off_market — CRM context for badges only
+    // Public/private is decided by the SITE, not the CRM `estado` (which over-reports).
+    // classifyListing (below) sets these after the store probes the live page:
+    isPublic: false,                            // true only when the slug is in the site's /properties index
+    visibility: null,                           // "public" | "private" | null (null = no live page → dropped)
     budgetBand: price != null ? budgetBandForAmount(price) : "unknown",
     photo: directPhoto,                         // direct `fotos` URL, or null
-    coverPhoto,                                 // `fotos` URL, else null → enriched via og:image (on-site only)
-    slug: listingSlug(row),                     // derived kebab slug, matched against the site index
-    onSite: false,                              // set true by the store when the slug is in the published index
-    siteUrl: null,                              // SITE_BASE/property/<slug> only when on the site (else no link)
+    coverPhoto,                                 // `fotos` URL, else null → enriched via og:image (public AND private pages)
+    slug: listingSlug(row),                     // derived kebab slug; the store probes /property/<slug>
+    onSite: false,                              // set by classifyListing: does a live /property/<slug> page exist?
+    siteUrl: null,                              // SITE_BASE/property/<slug> once the page exists (public OR private)
   };
 }
 
 export function normalizeListings(rows) {
   return (rows || []).map(normalizeListing).filter((l) => l.id);
+}
+
+// Classify a normalized listing against the live site, from the result of probing its
+// /property/<slug> page (the probe + HTTP fetch live in the store). The SITE is the
+// source of truth for public/private — the CRM `estado` is NOT used:
+//   • inIndex true  → the slug is in the /properties index           → ON SITE, PUBLIC
+//   • inIndex false → private pages exist but are absent from the index; a non-generic
+//                     og:image (cover != null) proves the page is live → ON SITE, PRIVATE
+//   • otherwise     → no live page (404 / generic og:image)          → NOT on site
+// The store drops not-on-site rows from the payload. On-site listings (public AND private)
+// get their siteUrl so every card links to its real page; a row with no `fotos` cover
+// adopts the og:image. Pure — mutates and returns the listing for convenience.
+export function classifyListing(listing, { slug, inIndex, cover } = {}) {
+  if (!listing) return listing;
+  const exists = !!inIndex || cover != null;
+  listing.onSite = exists;
+  listing.isPublic = !!inIndex;
+  listing.visibility = exists ? (inIndex ? "public" : "private") : null;
+  if (exists) {
+    if (slug) listing.slug = slug;
+    listing.siteUrl = `${SITE_BASE}/property/${listing.slug}`;
+    if (!listing.coverPhoto && cover) listing.coverPhoto = cover;
+  } else {
+    listing.siteUrl = null;
+  }
+  return listing;
 }
 
 // ── segment → target band + area ─────────────────────────────────────────────
@@ -186,17 +215,18 @@ export function segmentTargets(segment) {
   return { band, area };
 }
 
-// Auto-match PUBLIC, on-market listings to a segment. HARD RULE: a listing whose price
-// band differs from the segment's band is NEVER returned (price out of band). Under-
-// offer and off-market listings are excluded (they can still be added manually in the
-// UI). Deterministic order: priced before price-on-request, then by price descending
-// (showcase the headline homes first), then by code. Returns up to `limit` matches
-// (may be fewer than `min`; the UI lets the user top up manually).
+// Auto-match PUBLIC listings to a segment. "Public" means the listing has a live page in
+// the site's /properties index (isPublic) — the only ones we'll feature automatically.
+// PRIVATE (off-index) listings are never auto-matched; they can still be added manually in
+// the UI and carry their real page link. HARD RULE: a listing whose price band differs from
+// the segment's band is NEVER returned (price out of band). Deterministic order: priced
+// before price-on-request, then by price descending (showcase the headline homes first),
+// then by code. Returns up to `limit` matches (the UI lets the user top up manually).
 export function autoMatchListings(listings, segment, { limit = 5 } = {}) {
   const { band, area } = segmentTargets(segment);
   const pool = (listings || []).filter((l) =>
-    l && l.status === "on_market" &&
-    l.siteUrl &&                        // never auto-pick a listing with no live page (dead link)
+    l && l.isPublic &&                  // PUBLIC only (on the site's published index); private is manual-add
+    l.siteUrl &&                        // always set for public — guards against a dead link regardless
     (band == null || l.budgetBand === band) &&
     (area == null || l.area === area)
   );

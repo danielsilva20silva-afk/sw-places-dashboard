@@ -4,13 +4,19 @@ import { getSheetsContext } from "./_adapters/googleAuth.js";
 import dataAdapter from "./_adapters/index.js";
 import { assembleAdsInsights, metaDatePreset } from "./_adapters/adsInsights.js";
 import { recipientsForSegment, findSegment, makeCustomSegment } from "./_adapters/emailSegments.js";
-import { normalizeListings, parseOgImage, extractPublishedSlugs, matchPublishedSlug, SITE_BASE } from "./_adapters/listings.js";
+import { normalizeListings, classifyListing, parseOgImage, extractPublishedSlugs, matchPublishedSlug, SITE_BASE } from "./_adapters/listings.js";
 import { neon } from "@neondatabase/serverless";
 import { renderCampaignEmail } from "./_adapters/emailTemplate.js";
 import { buildNoteInsert, buildNoteUpdate, noteEmail } from "./_adapters/contentNotes.js";
 import { verifyUnsub, unsubUrl } from "./_emailTokens.js";
 
 /* global process */ // Node serverless runtime; eslint's config only sets browser globals.
+
+// Headroom for the heaviest route — the properties cold-cache build probes every listing's
+// live page (≈60 fetches, concurrency-limited). It runs in ~2s today, but a timeout would
+// poison the 15-min cache, so give the function a comfortable ceiling (other network-heavy
+// routes here are far lighter). No cost unless the time is actually used.
+export const config = { maxDuration: 30 };
 
 // Combined Supabase-backed store for several brandon-only features, behind ONE
 // serverless function (Vercel Hobby caps deployments at 12 functions). Dispatch
@@ -1533,43 +1539,40 @@ async function fetchText(url) {
   }
 }
 
-// Match each listing against the site's OWN published index — the source of truth for
-// what has a live page (CRM `estado` over-reports: many "signed" listings aren't live).
-// On match: onSite + siteUrl. No match: onSite stays false and siteUrl null, so the card
-// shows no (dead) link and the email auto-match skips it. If the index can't be fetched,
-// everyone stays offSite — safe: better no link than a broken one.
-async function applySiteIndex(listings) {
-  const html = await fetchText(`${SITE_BASE}/properties`);
-  if (!html) return listings;
-  const published = extractPublishedSlugs(html);
-  for (const l of listings) {
-    const slug = matchPublishedSlug(l.slug, published);
-    if (slug) {
-      l.onSite = true;
-      l.siteUrl = `${SITE_BASE}/property/${slug}`;
-      if (slug !== l.slug) l.slug = slug;
-    }
-  }
-  return listings;
-}
-
-// Resolve cover photos for ON-SITE listings that have no `fotos` URL, by fetching each
-// listing's live page and reading its og:image meta tag (the one cover source that works
-// for both of the site's media systems). Only listings with a siteUrl are fetched (no
-// point hitting a 404). Runs at most once per 15-min cache rebuild. Small concurrency
-// pool + short timeout; any failure/404 leaves coverPhoto null — never throws, never
-// blocks the response for long.
-async function resolveCovers(listings) {
-  const targets = listings.filter((l) => l && l.siteUrl && !l.coverPhoto);
+// Probe the live site to decide, for EVERY listing, whether it has a real page — and if
+// so whether it's public (in the /properties index) or private (a page that exists but is
+// absent from the index). The CRM `estado` is NOT trusted: the site is the source of truth.
+//
+// KEY FACT: private/off-market listings DO have pages at /property/<kebab(nome_comercial)>;
+// they're simply left out of the /properties index. So we can't rely on the index alone to
+// find private pages — we fetch each listing's derived page directly. Reusing the og:image
+// fetch as the existence probe: a 200 with a non-generic og:image means the page is live
+// (the site serves its generic /og.jpg on 404s, which parseOgImage treats as "no cover").
+//
+// For public listings the index gives the authoritative slug (adopted); private listings
+// probe their derived slug. One index fetch + one page fetch per listing, at most once per
+// 15-min cache rebuild, through a small concurrency pool with a short timeout. Covers now
+// resolve for private pages too (they were skipped before). Never throws: a failed/absent
+// index leaves listings unclassified (dropped from the payload — better nothing than a
+// dead link); a failed page probe classifies that listing as not-on-site.
+async function probeAndClassify(listings) {
+  const indexHtml = await fetchText(`${SITE_BASE}/properties`);
+  const published = extractPublishedSlugs(indexHtml || "");
   let i = 0;
   async function worker() {
-    while (i < targets.length) {
-      const l = targets[i++];
-      const html = await fetchText(l.siteUrl);
-      l.coverPhoto = html ? parseOgImage(html) : null;
+    while (i < listings.length) {
+      const l = listings[i++];
+      const matched = matchPublishedSlug(l.slug, published); // authoritative published slug, or null
+      const inIndex = !!matched;
+      const slug = matched || l.slug;
+      // Public pages exist by definition (in the index) but we still fetch for the cover;
+      // private pages need the fetch to confirm they're live at all.
+      const html = slug ? await fetchText(`${SITE_BASE}/property/${slug}`) : null;
+      const cover = html ? parseOgImage(html) : null;
+      classifyListing(l, { slug, inIndex, cover });
     }
   }
-  const pool = Array.from({ length: Math.min(COVER_FETCH_CONCURRENCY, targets.length) }, worker);
+  const pool = Array.from({ length: Math.min(COVER_FETCH_CONCURRENCY, listings.length) }, worker);
   await Promise.all(pool);
   return listings;
 }
@@ -1597,12 +1600,21 @@ async function handleProperties(req, res) {
              quartos, casas_banho, suites, area_construida, slug, fotos
       from public.listings
       order by preco_anunciado desc nulls last`;
-    const properties = normalizeListings(rows);
-    // Match to the live site index (onSite/siteUrl), then enrich on-site listings with
-    // their og:image cover. Both run once per cache rebuild.
-    await applySiteIndex(properties);
-    await resolveCovers(properties);
-    const payload = { properties, count: properties.length, fetchedAt: new Date().toISOString() };
+    const all = normalizeListings(rows);
+    // Probe the live site: classify each listing public / private / not-on-site and resolve
+    // covers (public AND private pages). Runs once per cache rebuild.
+    await probeAndClassify(all);
+    // The dashboard shows ONLY listings that exist on the website (public + private).
+    // Everything else is unfinished and must not appear at all.
+    const properties = all.filter((l) => l.onSite);
+    const publicCount = properties.filter((l) => l.isPublic).length;
+    const payload = {
+      properties,
+      count: properties.length,
+      publicCount,
+      privateCount: properties.length - publicCount,
+      fetchedAt: new Date().toISOString(),
+    };
     propertiesCache = { at: Date.now(), payload };
     return res.status(200).json({ ...payload, cached: false });
   } catch (e) {

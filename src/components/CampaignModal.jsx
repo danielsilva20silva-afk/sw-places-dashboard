@@ -176,7 +176,7 @@ export default function CampaignModal({
                         </div>
                         <div style={{ minWidth: 0, flex: 1 }}>
                           <div style={{ fontSize: 12.5, fontWeight: 600, color: "var(--text, #111)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{l.title}
-                            {!l.isPublic && <span style={{ fontSize: 10, fontWeight: 600, color: muted, marginLeft: 6 }}>· off-market</span>}
+                            {!l.isPublic && <span style={{ fontSize: 10, fontWeight: 600, color: muted, marginLeft: 6 }}>· private</span>}
                             {l.isPublic && l.status === "under_offer" && <span style={{ fontSize: 10, fontWeight: 600, color: "#92400E", marginLeft: 6 }}>· under offer</span>}
                           </div>
                           <div style={{ fontSize: 11, color: muted, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{l.priceOnRequest ? "Price on request" : (l.price != null ? ("€" + l.price.toLocaleString("en-GB")) : "—")} · {l.zona || "—"}</div>
