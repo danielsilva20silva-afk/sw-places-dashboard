@@ -69,6 +69,8 @@
   --text-muted: #ABA598;
   --text-faint: #7A746A;
   --text-ghost: #58544C;
+  /* <select> chevron, tinted to this theme's muted text (src/selectStyle.js) */
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23ABA598' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
 
   /* Accent — Brandon gold (brand/CTA) */
   --accent: #C9A96E;
@@ -142,6 +144,8 @@
   --text-muted: #5A6678;
   --text-faint: #8A94A6;
   --text-ghost: #B4BCCA;
+  /* <select> chevron, tinted to this theme's muted text (src/selectStyle.js) */
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%235A6678' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
 
   /* Accent — gold kept for brand continuity (AA on white) */
   --accent: #A67C33;

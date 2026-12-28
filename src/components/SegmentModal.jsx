@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { GOLD, STATUSES } from "../constants";
 import * as api from "../api";
 import { CONDITION_FIELDS, OPERATOR_LABELS, fieldDef, matchCount } from "../../api/_adapters/emailSegments";
+import { selectChevron } from "../selectStyle";
 
 // Create / edit a custom audience segment for the brandon Emails tab: a name plus a
 // list of conditions combined with AND, with a live "X emailable leads match" count.
@@ -98,10 +99,10 @@ export default function SegmentModal({ leads, suppressed, initial, onClose, onSa
                   <div key={i} style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
                     {i > 0 && <span style={{ fontSize: 10.5, fontWeight: 700, color: faint, width: 26, flexShrink: 0 }}>AND</span>}
                     {i === 0 && <span style={{ fontSize: 10.5, fontWeight: 700, color: faint, width: 26, flexShrink: 0 }}>IF</span>}
-                    <select value={c.field} onChange={(e) => onFieldChange(i, e.target.value)} style={{ ...inputStyle, flex: "1 1 130px", width: "auto", cursor: "pointer" }}>
+                    <select value={c.field} onChange={(e) => onFieldChange(i, e.target.value)} style={{ ...inputStyle, flex: "1 1 130px", width: "auto", cursor: "pointer", ...selectChevron }}>
                       {CONDITION_FIELDS.map((f) => <option key={f.field} value={f.field}>{f.label}</option>)}
                     </select>
-                    <select value={c.op} onChange={(e) => onOpChange(i, e.target.value)} style={{ ...inputStyle, flex: "0 1 92px", width: "auto", cursor: "pointer" }}>
+                    <select value={c.op} onChange={(e) => onOpChange(i, e.target.value)} style={{ ...inputStyle, flex: "0 1 92px", width: "auto", cursor: "pointer", ...selectChevron }}>
                       {(def?.ops || ["is"]).map((op) => <option key={op} value={op}>{OPERATOR_LABELS[op] || op}</option>)}
                     </select>
                     {isNumber ? (
@@ -112,7 +113,7 @@ export default function SegmentModal({ leads, suppressed, initial, onClose, onSa
                         const raw = e.target.value;
                         const match = opts.find((o) => String(o.value) === raw);
                         onValueChange(i, match ? match.value : raw);
-                      }} style={{ ...inputStyle, flex: "1 1 130px", width: "auto", cursor: "pointer" }}>
+                      }} style={{ ...inputStyle, flex: "1 1 130px", width: "auto", cursor: "pointer", ...selectChevron }}>
                         {opts.map((o) => <option key={String(o.value)} value={String(o.value)}>{o.label}</option>)}
                       </select>
                     )}

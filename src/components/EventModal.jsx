@@ -4,6 +4,7 @@ import { GOLD } from "../constants";
 import { t } from "../labels";
 import * as api from "../api";
 import { ymd, toLocalInput, p2, eventTitle } from "../calendarUtils";
+import { selectChevron } from "../selectStyle";
 import DateTimePicker from "./DateTimePicker";
 
 // One modal for viewing, creating and editing a Google Calendar event.
@@ -184,7 +185,7 @@ export default function EventModal({ event, prefillDate, prefill, onClose, onSav
                 <div style={{ marginBottom: 14 }}>
                   <label style={label}>{t("cal_duration")}</label>
                   <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                    <select value={duration} onChange={(e) => setDuration(Number(e.target.value))} style={{ ...input, width: "auto", cursor: "pointer", paddingRight: 28 }}>
+                    <select value={duration} onChange={(e) => setDuration(Number(e.target.value))} style={{ ...input, width: "auto", cursor: "pointer", paddingRight: 28, ...selectChevron }}>
                       {durOptions.map((m) => <option key={m} value={m}>{fmtDur(m)}</option>)}
                     </select>
                     <span style={{ fontSize: 12, color: "var(--text-muted, #888)" }}>{endLabel}</span>
@@ -194,7 +195,7 @@ export default function EventModal({ event, prefillDate, prefill, onClose, onSav
             )}
             <div style={{ marginBottom: 14 }}>
               <label style={label}>{t("cal_reminder")}</label>
-              <select value={reminderMinutes} onChange={(e) => setReminderMinutes(Number(e.target.value))} style={{ ...input, cursor: "pointer" }}>
+              <select value={reminderMinutes} onChange={(e) => setReminderMinutes(Number(e.target.value))} style={{ ...input, cursor: "pointer", ...selectChevron }}>
                 {remOptions.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
               </select>
             </div>

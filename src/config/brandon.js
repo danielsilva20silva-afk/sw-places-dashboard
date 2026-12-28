@@ -413,6 +413,7 @@ export default {
     emailsEnabled: true, // "Emails" page — audience segments + manual broadcast campaigns via Resend (api/brandon-store.js?resource=email-*)
     propertiesEnabled: true, // "Properties" page — live BSV listings from the external Neon DB (api/brandon-store.js?resource=properties)
     contentEnabled: true, // "Content" page — Brandon's posting calendar, VIEW-ONLY proxy of the Silva OS feed (api/brandon-store.js?resource=content-calendar)
+    styledSelects: true, // custom <select> chevron with right padding (src/selectStyle.js) — brandon UI only
   },
 
   // Brandon's own pipeline (English). STATUS_CONFIG reuses the SW Places colour

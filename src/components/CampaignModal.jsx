@@ -2,6 +2,7 @@ import { useState, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { GOLD } from "../constants";
 import * as api from "../api";
+import { selectChevron } from "../selectStyle";
 
 // New-campaign flow for the brandon Emails tab: pick a segment (live recipient
 // count), compose (subject + intro + 3–5 property cards), preview the real email
@@ -129,7 +130,7 @@ export default function CampaignModal({
           <div style={{ flex: "1 1 50%", overflowY: "auto", padding: "20px 22px", display: "flex", flexDirection: "column", gap: 18 }}>
             <div>
               <label style={labelStyle}>Segment</label>
-              <select value={segmentKey} onChange={(e) => setSegmentKey(e.target.value)} style={{ ...inputStyle, cursor: "pointer" }}>
+              <select value={segmentKey} onChange={(e) => setSegmentKey(e.target.value)} style={{ ...inputStyle, cursor: "pointer", ...selectChevron }}>
                 {segments.map((s) => <option key={s.key} value={s.key}>{s.name} ({s.emailable})</option>)}
               </select>
               <p style={{ fontSize: 12, color: muted, margin: "7px 0 0" }}>

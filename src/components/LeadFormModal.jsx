@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { t } from "../labels";
+import { selectChevron } from "../selectStyle";
 
 const labelStyle = { fontSize: 10, color: "var(--text-muted, #888)", textTransform: "uppercase", letterSpacing: "0.5px", fontWeight: 600, display: "block", marginBottom: 6 };
 const inputStyle = { width: "100%", border: "1px solid var(--border, #E5E5E5)", borderRadius: 10, padding: "10px 12px", fontSize: 13, outline: "none", color: "var(--text, #111)", boxSizing: "border-box", fontFamily: "inherit", background: "var(--surface-2, white)" };
@@ -50,7 +51,7 @@ export default function LeadFormModal({ onClose, onCreate }) {
           </div>
           <div style={{ flex: 1 }}>
             <label style={labelStyle}>{t("nl_intention")}</label>
-            <select value={f.intention} onChange={set("intention")} style={{ ...inputStyle, cursor: "pointer" }}>
+            <select value={f.intention} onChange={set("intention")} style={{ ...inputStyle, cursor: "pointer", ...selectChevron }}>
               {t("nl_intention_opts").map((o) => <option key={o} value={o}>{o || "—"}</option>)}
             </select>
           </div>

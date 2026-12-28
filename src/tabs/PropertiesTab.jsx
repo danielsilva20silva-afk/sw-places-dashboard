@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo, useCallback } from "react";
 import * as api from "../api";
 import { AREA_BANDS, BUDGET_BANDS } from "../../api/_adapters/emailSegments";
 import { formatEuro } from "../../api/_adapters/listings";
+import { selectChevron } from "../selectStyle";
 
 // Brandon-only "Properties" page: live Blue Sky Villas listings from the external
 // read-only Neon DB (api/brandon-store.js?resource=properties). Grid of listing
@@ -137,15 +138,15 @@ export default function PropertiesTab() {
       {/* Search + filters */}
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 18 }}>
         <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search name, code, area…" style={{ ...inputStyle, flex: "1 1 220px", minWidth: 0 }} />
-        <select value={area} onChange={(e) => setArea(e.target.value)} style={{ ...inputStyle, cursor: "pointer" }}>
+        <select value={area} onChange={(e) => setArea(e.target.value)} style={{ ...inputStyle, cursor: "pointer", ...selectChevron }}>
           <option value="all">All areas</option>
           {AREA_BANDS.map((a) => <option key={a.key} value={a.key}>{a.label}</option>)}
         </select>
-        <select value={band} onChange={(e) => setBand(e.target.value)} style={{ ...inputStyle, cursor: "pointer" }}>
+        <select value={band} onChange={(e) => setBand(e.target.value)} style={{ ...inputStyle, cursor: "pointer", ...selectChevron }}>
           <option value="all">Any price</option>
           {BANDS.map((b) => <option key={b.key} value={b.key}>{b.label}</option>)}
         </select>
-        <select value={visibility} onChange={(e) => setVisibility(e.target.value)} style={{ ...inputStyle, cursor: "pointer" }}>
+        <select value={visibility} onChange={(e) => setVisibility(e.target.value)} style={{ ...inputStyle, cursor: "pointer", ...selectChevron }}>
           <option value="all">Public &amp; private</option>
           <option value="public">On the site</option>
           <option value="private">Off-market only</option>
