@@ -20,15 +20,28 @@ const card = {
 const muted = "var(--text-muted, #6B6B6B)";
 const faint = "var(--text-faint, #AEAEAE)";
 
+// Quieter sentence-case section label (shared by Overview and the Segments view).
+const sectionLabel = { fontSize: 12, fontWeight: 650, color: muted, margin: "0 0 10px" };
+
 const GROUP_LABELS = { list: "Lists", budget: "By budget", area: "By area" };
 const GROUP_ORDER = ["list", "budget", "area"];
 
+// One Overview KPI card (glass stat). Caller supplies the value/sub content.
+function OvStat({ label, children }) {
+  return (
+    <div style={{ ...card, padding: "16px 18px", display: "flex", flexDirection: "column", gap: 5, minWidth: 0 }}>
+      <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: "0.5px", textTransform: "uppercase", color: faint }}>{label}</span>
+      {children}
+    </div>
+  );
+}
+
 function SegmentCard({ seg, onUse, onEdit, onDelete }) {
   return (
-    <div style={{ ...card, padding: "16px 18px", display: "flex", flexDirection: "column", gap: 10, minWidth: 0 }}>
+    <div style={{ ...card, padding: "13px 15px", display: "flex", flexDirection: "column", gap: 8, minWidth: 0 }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 10 }}>
-        <span style={{ fontSize: 13.5, fontWeight: 650, color: "var(--text, #111)", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>{seg.name}</span>
-        <span style={{ fontSize: 22, fontWeight: 700, color: "var(--text, #111)", lineHeight: 1 }}>{seg.emailable}</span>
+        <span style={{ fontSize: 13, fontWeight: 650, color: "var(--text, #111)", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>{seg.name}</span>
+        <span style={{ fontSize: 20, fontWeight: 700, color: "var(--text, #111)", lineHeight: 1 }}>{seg.emailable}</span>
       </div>
       <div style={{ fontSize: 11, color: faint, marginTop: -4 }}>emailable {seg.emailable === 1 ? "lead" : "leads"}</div>
       {seg.breakdown.length > 0 && (
@@ -67,8 +80,9 @@ function StatusBadge({ status }) {
 }
 
 export default function EmailsTab({ leads = [], suppressedIds }) {
-  const [view, setView] = useState("segments");
+  const [view, setView] = useState("overview");
   const [suppressed, setSuppressed] = useState(() => new Set((suppressedIds || []).map(String)));
+  const [suppressionRows, setSuppressionRows] = useState([]); // [{ lead_id, created_at }] for the Overview unsubscribe KPI
   const [campaigns, setCampaigns] = useState([]);
   const [customRows, setCustomRows] = useState([]); // user-defined segments from the DB
   const [listings, setListings] = useState([]); // live BSV listings for the composer
@@ -84,11 +98,13 @@ export default function EmailsTab({ leads = [], suppressedIds }) {
 
   const refresh = useCallback(async () => {
     setLoading(true);
-    const [camp, supp, segs, props] = await Promise.all([api.getEmailCampaigns(), api.getEmailSuppression(), api.getEmailSegments(), api.getProperties()]);
+    const [camp, supp, segs, props] = await Promise.all([api.getEmailCampaigns(), api.getEmailSuppressionRows(), api.getEmailSegments(), api.getProperties()]);
     setCampaigns(camp.campaigns || []);
     setSetupNeeded(!!camp.setupNeeded);
     setUnavailable(!!camp.unavailable);
-    setSuppressed(new Set((supp || []).map(String)));
+    const rows = Array.isArray(supp) ? supp : [];
+    setSuppressionRows(rows);
+    setSuppressed(new Set(rows.map((r) => String(r.lead_id)).filter(Boolean)));
     setCustomRows(Array.isArray(segs) ? segs : []);
     setListings(Array.isArray(props?.properties) ? props.properties : []);
     setLoading(false);
@@ -111,6 +127,30 @@ export default function EmailsTab({ leads = [], suppressedIds }) {
   const allSegments = useMemo(() => [...segments, ...customSegments], [segments, customSegments]);
 
   const openModal = (seg) => setModal({ segmentKey: seg?.key || "list:all" });
+  // Open the composer preset to a specific segment key (Overview starting points).
+  const startCampaign = (segmentKey) => setModal({ segmentKey: segmentKey || "list:all" });
+
+  // ── Overview KPIs (all from data we already load) ──
+  const emailableTotal = useMemo(
+    () => segments.find((s) => s.key === "list:all")?.emailable ?? 0,
+    [segments]
+  );
+  const unsub30d = useMemo(() => {
+    const cutoff = Date.now() - 30 * 86400000;
+    return suppressionRows.filter((r) => {
+      const t = new Date(r?.created_at || 0).getTime();
+      return isFinite(t) && t >= cutoff;
+    }).length;
+  }, [suppressionRows]);
+  const lastCampaign = campaigns[0] || null; // campaigns arrive newest-first
+  const recentCampaigns = useMemo(() => campaigns.slice(0, 3), [campaigns]);
+
+  // Curated starting points — each opens the composer preset to a segment.
+  const startingPoints = [
+    { key: "list:c", title: "Property digest · C leads", desc: "Fresh listings to your coldest-but-valid list." },
+    { key: "list:b-stale60", title: "Re-engage · B leads stale 60d+", desc: "Warm leads you haven't emailed in two months." },
+    { key: null, title: "Custom audience…", desc: "Start blank and pick any segment in the composer." },
+  ];
 
   // Show the new/edited segment immediately from the saved row, then refresh to reconcile.
   // (refresh() awaits several fetches incl. the now-slower properties op, so don't make the
@@ -147,9 +187,9 @@ export default function EmailsTab({ leads = [], suppressedIds }) {
           <h1 style={{ fontSize: 20, fontWeight: 700, color: "var(--text, #111)", margin: 0 }}>Emails</h1>
           <p style={{ fontSize: 13, color: muted, margin: "3px 0 0" }}>Audience segments and property-digest broadcasts.</p>
         </div>
-        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", justifyContent: "flex-end" }}>
           <div style={{ display: "flex", gap: 6, background: "var(--surface-inset, #F2EFE9)", padding: 4, borderRadius: 12 }}>
-            {[["segments", "Segments"], ["campaigns", "Campaigns"]].map(([key, label]) => (
+            {[["overview", "Overview"], ["segments", "Segments"], ["campaigns", "Campaigns"]].map(([key, label]) => (
               <button key={key} onClick={() => setView(key)} style={{
                 border: "none", cursor: "pointer", borderRadius: 9, padding: "7px 15px", fontSize: 13, fontWeight: 600,
                 background: view === key ? "var(--surface-2, #fff)" : "transparent",
@@ -159,8 +199,8 @@ export default function EmailsTab({ leads = [], suppressedIds }) {
             ))}
           </div>
           {/* ONE contextual primary action in a fixed-width slot (minWidth), so switching
-              views never shifts the toggle. From Segments, a campaign can still be started
-              from each segment card's "New campaign →". */}
+              views never shifts the toggle. Overview + Campaigns → new campaign; Segments →
+              new segment (a campaign can still be started from each segment card). */}
           {view === "segments" ? (
             <button onClick={() => setSegModal({ initial: null })} style={{ border: "none", background: GOLD, color: "#1a1505", cursor: "pointer", borderRadius: 10, padding: "8px 15px", fontSize: 13, fontWeight: 700, minWidth: 150, textAlign: "center" }}>+ New segment</button>
           ) : (
@@ -180,11 +220,85 @@ export default function EmailsTab({ leads = [], suppressedIds }) {
         </div>
       )}
 
+      {view === "overview" && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 28 }}>
+          {/* KPI strip */}
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: 12 }}>
+            <OvStat label="Emailable leads">
+              <span style={{ fontSize: 26, fontWeight: 700, color: "var(--text, #111)", lineHeight: 1.1 }}>{emailableTotal}</span>
+              <span style={{ fontSize: 11.5, color: faint }}>{suppressed.size} suppressed</span>
+            </OvStat>
+            <OvStat label="Last campaign">
+              {lastCampaign ? (
+                <>
+                  <span style={{ fontSize: 14.5, fontWeight: 650, color: "var(--text, #111)", lineHeight: 1.35, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{lastCampaign.subject || "(no subject)"}</span>
+                  <span style={{ fontSize: 11.5, color: faint }}>{lastCampaign.sent_count ?? 0} sent · {fmtDate(lastCampaign.sent_at || lastCampaign.created_at)}</span>
+                </>
+              ) : (
+                <>
+                  <span style={{ fontSize: 16, fontWeight: 650, color: "var(--text, #111)", lineHeight: 1.2 }}>No campaigns yet</span>
+                  <span style={{ fontSize: 11.5, color: faint }}>Start your first below</span>
+                </>
+              )}
+            </OvStat>
+            <OvStat label="Unsubscribes · 30d">
+              <span style={{ fontSize: 26, fontWeight: 700, color: "var(--text, #111)", lineHeight: 1.1 }}>{unsub30d}</span>
+              <span style={{ fontSize: 11.5, color: faint }}>opt-outs in the last 30 days</span>
+            </OvStat>
+          </div>
+
+          {/* Start a campaign — curated starting points */}
+          <div>
+            <p style={sectionLabel}>Start a campaign</p>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 12 }}>
+              {startingPoints.map((sp) => (
+                <button key={sp.title} onClick={() => startCampaign(sp.key)}
+                  style={{ ...card, padding: "16px 18px", display: "flex", flexDirection: "column", gap: 6, alignItems: "flex-start", textAlign: "left", cursor: "pointer", font: "inherit" }}>
+                  <span style={{ fontSize: 13.5, fontWeight: 650, color: "var(--text, #111)" }}>{sp.title}</span>
+                  <span style={{ fontSize: 12, color: muted, lineHeight: 1.45 }}>{sp.desc}</span>
+                  <span style={{ fontSize: 12, fontWeight: 650, color: "var(--accent, #8A6D2F)", marginTop: 4 }}>Compose →</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Recent campaigns */}
+          <div>
+            <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 10, margin: "0 0 10px" }}>
+              <p style={{ ...sectionLabel, margin: 0 }}>Recent campaigns</p>
+              {campaigns.length > 0 && (
+                <button onClick={() => setView("campaigns")} style={{ border: "none", background: "transparent", color: "var(--accent, #8A6D2F)", cursor: "pointer", fontSize: 12, fontWeight: 650, padding: 0 }}>View all →</button>
+              )}
+            </div>
+            {loading ? (
+              <div style={{ ...card, padding: "28px 24px", textAlign: "center", color: muted, fontSize: 13.5 }}>Loading…</div>
+            ) : recentCampaigns.length === 0 ? (
+              <div style={{ ...card, padding: "28px 24px", textAlign: "center", color: muted, fontSize: 13.5 }}>
+                Nothing sent yet — your campaigns will show up here once you send one.
+              </div>
+            ) : (
+              <div style={{ ...card, overflow: "hidden" }}>
+                {recentCampaigns.map((c, i) => (
+                  <div key={c.id || i} style={{ display: "flex", alignItems: "center", gap: 12, padding: "14px 18px", borderTop: i === 0 ? "none" : "1px solid var(--border-soft, #EFEBE3)" }}>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontSize: 14, fontWeight: 600, color: "var(--text, #111)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{c.subject || "(no subject)"}</div>
+                      <div style={{ fontSize: 12, color: muted, marginTop: 2 }}>{c.segment_name || c.segment_key} · {fmtDate(c.sent_at || c.created_at)}</div>
+                    </div>
+                    <div style={{ fontSize: 12, color: muted, whiteSpace: "nowrap" }}>{c.sent_count ?? 0}/{c.recipient_count ?? 0} sent</div>
+                    <StatusBadge status={c.status} />
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {view === "segments" && (
         <div style={{ display: "flex", flexDirection: "column", gap: 24 }}>
           {GROUP_ORDER.filter((g) => grouped[g]?.length).map((g) => (
             <div key={g}>
-              <p style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.6px", color: faint, margin: "0 0 10px" }}>{GROUP_LABELS[g]}</p>
+              <p style={sectionLabel}>{GROUP_LABELS[g]}</p>
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(190px, 1fr))", gap: 12 }}>
                 {grouped[g].map((seg) => <SegmentCard key={seg.key} seg={seg} onUse={openModal} />)}
               </div>
@@ -193,7 +307,7 @@ export default function EmailsTab({ leads = [], suppressedIds }) {
 
           {/* Custom (user-defined) segments */}
           <div>
-            <p style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.6px", color: faint, margin: "0 0 10px" }}>Custom</p>
+            <p style={sectionLabel}>Custom</p>
             {customSegments.length === 0 ? (
               <div style={{ ...card, padding: "18px 20px", display: "flex", flexWrap: "wrap", gap: 12, alignItems: "center", justifyContent: "space-between" }}>
                 <span style={{ fontSize: 13, color: muted }}>Build your own audience from lead conditions — class, budget, area, status, recency.</span>
