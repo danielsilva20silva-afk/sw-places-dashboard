@@ -4,6 +4,7 @@ import { waitUntil } from "@vercel/functions";
 import { ANA_PROMPT } from "./_ana-prompt.js";
 import { notifyOnNewContact, leadFromSheetRow } from "./_notify.js";
 import * as mc from "./_manychat.js";
+import { requireManychat } from "./_adapters/manychatAuth.js";
 
 // Let the background debounce + delivery (wait + Claude + ManyChat calls) finish
 // after we return the immediate 200 to ManyChat. Budget with maxDuration=60:
@@ -468,6 +469,7 @@ async function processManyChat({ sheets, spreadsheetId, apiKey, subscriberId, me
 }
 
 export default async function handler(req, res) {
+  if (!requireManychat(req, res)) return; // shared secret (no-op until MANYCHAT_SECRET is set)
   const ctx = getSheetsClient();
   if (!ctx) {
     return res.status(500).json({ error: "Google Sheets não configurado (GOOGLE_SHEETS_ID / GOOGLE_SERVICE_ACCOUNT_EMAIL / GOOGLE_PRIVATE_KEY)." });

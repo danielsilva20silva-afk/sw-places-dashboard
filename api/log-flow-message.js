@@ -1,5 +1,6 @@
 import { getSheetsClient, upsertLead, upsertSubscriber } from "./ai-reply.js";
 import { waitUntil } from "@vercel/functions";
+import { requireManychat } from "./_adapters/manychatAuth.js";
 
 // Log a ManyChat FLOW message into Ana's history + tag the lead with its reel.
 //
@@ -80,6 +81,7 @@ export async function logFlowMessage({ sheets, spreadsheetId, contactId, message
 }
 
 export default async function handler(req, res) {
+  if (!requireManychat(req, res)) return; // shared secret (no-op until MANYCHAT_SECRET is set)
   if (req.method !== "POST") {
     res.setHeader("Allow", "POST");
     return res.status(405).json({ error: "Method not allowed" });
