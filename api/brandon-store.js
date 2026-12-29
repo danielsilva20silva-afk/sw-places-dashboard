@@ -1705,42 +1705,54 @@ async function resolveSendTarget(supabase, messageId) {
   return unknown;
 }
 
-// PUBLIC webhook receiver — Resend email.* events. Verify the Svix signature BEFORE
-// trusting anything; reject unsigned/invalid with 401. Idempotent (dedupe by svix id).
-// Writes only to the event ledger + (via resolve) reads the send tables — never leads.
-async function handleEmailEvents(req, res, supabase) {
+// PUBLIC webhook receiver — Resend email.* events. A public endpoint must NEVER 500 on
+// garbage: no secret → 503 (don't touch the body); unsigned / malformed / stale / badly
+// signed → always 401; any unexpected error degrades to 401 (pre-verification) or 503
+// (post-verification), never 500. Verify the Svix signature BEFORE trusting anything.
+// Idempotent (dedupe by svix id). Writes only to the event ledger + (via resolve) reads
+// the send tables — never leads.
+export async function handleEmailEvents(req, res, supabase) {
   if (req.method !== "POST") { res.setHeader("Allow", "POST"); return res.status(405).json({ error: "Method not allowed" }); }
   const secret = process.env.RESEND_WEBHOOK_SECRET;
-  if (!secret) { console.error("[email-events] RESEND_WEBHOOK_SECRET not set"); return res.status(500).json({ error: "Webhook not configured" }); }
+  if (!secret) return res.status(503).json({ error: "not-configured" }); // never read an unverifiable body
 
-  const rawBody = rawBodyOf(req);
-  const verdict = verifyResendWebhook({ rawBody, headers: req.headers, secret });
-  if (!verdict.ok) return res.status(401).json({ error: "Invalid signature" }); // never trust unverified
+  let verified = false;
+  try {
+    const rawBody = rawBodyOf(req);
+    const verdict = verifyResendWebhook({ rawBody, headers: req.headers, secret });
+    if (!verdict.ok) return res.status(401).json({ error: "Invalid signature" }); // unsigned / stale / bad
+    verified = true;
 
-  let payload;
-  try { payload = (req.body && typeof req.body === "object") ? req.body : JSON.parse(rawBody || "{}"); }
-  catch { return res.status(400).json({ error: "Bad payload" }); }
+    let payload;
+    try { payload = (req.body && typeof req.body === "object") ? req.body : JSON.parse(rawBody || "{}"); }
+    catch { return res.status(401).json({ error: "Invalid signature" }); } // malformed body under a valid sig → reject
 
-  const evt = normalizeResendEvent(payload);
-  const svixId = String(req.headers["svix-id"] || "");
-  // Ack (200) anything we don't track or can't key, so Resend doesn't retry forever.
-  if (!evt.kind || !svixId || !evt.messageId) return res.status(200).json({ ok: true, ignored: true });
+    const evt = normalizeResendEvent(payload);
+    const svixId = String(req.headers["svix-id"] || "");
+    // Ack (200) anything we don't track or can't key, so Resend doesn't retry forever.
+    if (!evt.kind || !svixId || !evt.messageId) return res.status(200).json({ ok: true, ignored: true });
 
-  const target = await resolveSendTarget(supabase, evt.messageId);
-  const row = {
-    svix_id: svixId, event_type: evt.kind, resend_message_id: evt.messageId,
-    source: target.source, campaign_id: target.campaignId, automation_id: target.automationId,
-    lead_id: target.leadId,
-    occurred_at: evt.occurredAt ? new Date(evt.occurredAt).toISOString() : new Date().toISOString(),
-  };
-  // Idempotent insert: unique(svix_id) + ignoreDuplicates → repeat deliveries are no-ops.
-  const ins = await supabase.from(EVENTS_TABLE).upsert(row, { onConflict: "svix_id", ignoreDuplicates: true });
-  if (ins.error) {
-    if (isMissingSchema(ins.error)) { console.error("[email-events] ledger not migrated — run api/_emails.sql"); return res.status(200).json({ ok: true, stored: false }); }
-    console.error("[email-events] insert:", ins.error.message);
-    return res.status(500).json({ error: "store failed" });
+    const target = await resolveSendTarget(supabase, evt.messageId);
+    const row = {
+      svix_id: svixId, event_type: evt.kind, resend_message_id: evt.messageId,
+      source: target.source, campaign_id: target.campaignId, automation_id: target.automationId,
+      lead_id: target.leadId,
+      occurred_at: evt.occurredAt ? new Date(evt.occurredAt).toISOString() : new Date().toISOString(),
+    };
+    // Idempotent insert: unique(svix_id) + ignoreDuplicates → repeat deliveries are no-ops.
+    const ins = await supabase.from(EVENTS_TABLE).upsert(row, { onConflict: "svix_id", ignoreDuplicates: true });
+    if (ins.error) {
+      if (isMissingSchema(ins.error)) { console.error("[email-events] ledger not migrated — run api/_emails.sql"); return res.status(200).json({ ok: true, stored: false }); }
+      console.error("[email-events] insert:", ins.error.message);
+      return res.status(503).json({ error: "store-failed" }); // transient store issue, not a 500
+    }
+    return res.status(200).json({ ok: true });
+  } catch (e) {
+    // A public receiver degrades to 401/503, never 500. Pre-verification garbage → 401;
+    // an unexpected failure after a valid signature → 503.
+    console.error("[email-events] unexpected:", e?.message);
+    return verified ? res.status(503).json({ error: "store-failed" }) : res.status(401).json({ error: "Invalid signature" });
   }
-  return res.status(200).json({ ok: true });
 }
 
 // Monday (Lisbon-day-key) helpers for the weekly bars — pure string/date arithmetic over
