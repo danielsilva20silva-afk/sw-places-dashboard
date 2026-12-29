@@ -72,6 +72,10 @@ create table if not exists brandon_content_notes (
 create index if not exists brandon_content_notes_status_idx on brandon_content_notes(status);
 create index if not exists brandon_content_notes_created_idx on brandon_content_notes(created_at desc);
 
+-- Video review (Content tab): an optional video position (whole seconds) a note was left
+-- at. NULL for notes that aren't tied to a point in a video. Safe to re-run.
+alter table brandon_content_notes add column if not exists timestamp_seconds integer;
+
 -- ════════════════════════════════════════════════════════════════════════════
 -- Email AUTOMATIONS — visual, Klaviyo-style flow builder + engine (Emails tab).
 -- Backs api/brandon-store.js (?resource=automations | automation-approvals |

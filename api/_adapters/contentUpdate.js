@@ -20,7 +20,21 @@ export function sanitizeContentPost(p) {
     title: s(p?.title).trim(),                // short label for cards
     caption: s(p?.caption),                   // the whole caption, as the editor edits it
     thumbnailUrl: s(p?.thumbnailUrl).trim() || null, // null → UI shows a platform icon
+    videoUrl: s(p?.videoUrl).trim() || null,  // signed ~48h streaming link, or null (no video)
   };
+}
+
+// Apply a calendar-write response over the post as it was. Silva OS's write answers DON'T
+// carry the media fields (thumbnailUrl / videoUrl — a signed streaming link regenerated
+// only on a feed read), so a naive replace would blank the thumbnail and drop the player
+// after a drag or a caption/platform edit. Keep the last feed payload's media whenever the
+// write response doesn't include its own (it never does today, but if it ever did, it wins).
+export function mergeEditedPost(prev, next) {
+  if (!next) return next;
+  const merged = { ...next };
+  if (merged.thumbnailUrl == null && prev && prev.thumbnailUrl != null) merged.thumbnailUrl = prev.thumbnailUrl;
+  if (merged.videoUrl == null && prev && prev.videoUrl != null) merged.videoUrl = prev.videoUrl;
+  return merged;
 }
 
 // Request body from the browser → the body Silva OS takes. `editor` is the verified session's

@@ -404,7 +404,7 @@ export async function getProperties() {
 }
 
 // ── content calendar (Brandon's posting schedule, proxied from Silva OS) ──
-// GET → { posts:[{id,date,status,platforms,type,title,caption,thumbnailUrl}], unavailable?:bool }.
+// GET → { posts:[{id,date,status,platforms,type,title,caption,thumbnailUrl,videoUrl}], unavailable?:bool }.
 // Any failure → empty + `unavailable` so the Content tab shows a soft notice, never breaks.
 const CONTENT_CALENDAR_URL = "/api/brandon-store?resource=content-calendar";
 // The server caches the calendar for 15 min per lambda, and an edit clears it only in the
@@ -460,11 +460,12 @@ export async function getContentNotes() {
   }
 }
 // POST → the saved note row. Throws on error so the composer can surface it.
-export async function createContentNote({ note, post_id = null, post_title = null, day = null }) {
+// `timestamp_seconds` (optional) pins the note to a point in the post's video.
+export async function createContentNote({ note, post_id = null, post_title = null, day = null, timestamp_seconds = null }) {
   const res = await apiFetch(CONTENT_NOTES_URL, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ note, post_id, post_title, day }),
+    body: JSON.stringify({ note, post_id, post_title, day, timestamp_seconds }),
   });
   const data = await res.json().catch(() => null);
   if (!res.ok) throw new Error((data && data.error) || "Couldn't save the note.");

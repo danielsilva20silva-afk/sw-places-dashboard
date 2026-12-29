@@ -1282,6 +1282,12 @@ function resendBatchIds(json) {
 function isMissingSchema(error) {
   return isMissingTable(error) || error?.code === "PGRST204" || error?.code === "42703";
 }
+// A missing COLUMN specifically (not a missing table): Postgres 42703 ("column … does not
+// exist") or PostgREST's PGRST204 schema-cache miss. Distinct from isMissingTable so a
+// pending ADD COLUMN can be retried-without rather than mistaken for a missing table.
+function isMissingColumn(error) {
+  return !!error && (error.code === "42703" || error.code === "PGRST204" || /column .* does not exist/i.test(error.message || ""));
+}
 // Best-effort: stamp the Resend message id on an already-sent row so a later webhook event
 // can join to it. Never on the critical path — a missing column (pre-SQL) is swallowed, so
 // the send/drip/automation flow is never broken by it.
@@ -2572,6 +2578,9 @@ export async function handleContentUpdate(req, res) {
 // table exists. brandon-only (contentEnabled gate in the dispatcher).
 const CONTENT_NOTES_TABLE = "brandon_content_notes";
 const CONTENT_NOTE_COLS = "id, post_id, post_title, day, note, reply, status, created_at";
+// With the video-review timestamp column. Used first; falls back to the base cols if the
+// idempotent ALTER (api/_emails.sql) hasn't been applied yet, so notes never vanish.
+const CONTENT_NOTE_COLS_TS = `${CONTENT_NOTE_COLS}, timestamp_seconds`;
 
 // Best-effort per-note notification to Daniel via the existing Resend path. Never
 // throws and never blocks the note from saving: no key or no recipient → log only.
@@ -2597,7 +2606,12 @@ async function sendContentNoteEmail(note) {
 // Exported for unit/integration tests (the serverless entry is the default export).
 export async function handleContentNotes(req, res, supabase) {
   if (req.method === "GET") {
-    const { data, error } = await supabase.from(CONTENT_NOTES_TABLE).select(CONTENT_NOTE_COLS).order("created_at", { ascending: false });
+    // Prefer the timestamp column; fall back to the base cols if it isn't migrated yet
+    // (a missing column must not look like a missing table and hide every note).
+    let { data, error } = await supabase.from(CONTENT_NOTES_TABLE).select(CONTENT_NOTE_COLS_TS).order("created_at", { ascending: false });
+    if (error && isMissingColumn(error)) { // timestamp column not migrated yet — fall back
+      ({ data, error } = await supabase.from(CONTENT_NOTES_TABLE).select(CONTENT_NOTE_COLS).order("created_at", { ascending: false }));
+    }
     if (error) {
       if (isMissingTable(error)) return res.status(200).json([]);
       throw new Error(error.message);
@@ -2608,7 +2622,12 @@ export async function handleContentNotes(req, res, supabase) {
   if (req.method === "POST") {
     const built = buildNoteInsert(req.body ?? {});
     if (built.error) return res.status(400).json({ error: built.error });
-    const ins = await supabase.from(CONTENT_NOTES_TABLE).insert(built.row).select(CONTENT_NOTE_COLS).maybeSingle();
+    let ins = await supabase.from(CONTENT_NOTES_TABLE).insert(built.row).select(CONTENT_NOTE_COLS_TS).maybeSingle();
+    // Column not migrated yet → drop the timestamp and save the note anyway.
+    if (ins.error && "timestamp_seconds" in built.row && isMissingColumn(ins.error)) {
+      const { timestamp_seconds, ...base } = built.row; // eslint-disable-line no-unused-vars
+      ins = await supabase.from(CONTENT_NOTES_TABLE).insert(base).select(CONTENT_NOTE_COLS).maybeSingle();
+    }
     if (ins.error) {
       if (isMissingTable(ins.error)) return res.status(503).json({ error: "The content-notes table isn't set up yet. Run the setup SQL (api/_emails.sql), then try again.", setupNeeded: true });
       throw new Error(ins.error.message);
@@ -2622,7 +2641,10 @@ export async function handleContentNotes(req, res, supabase) {
     const id = s(req.query?.id || (req.body ?? {}).id).trim();
     if (!id) return res.status(400).json({ error: "Missing note id." });
     const patch = buildNoteUpdate(req.body ?? {});
-    const upd = await supabase.from(CONTENT_NOTES_TABLE).update(patch).eq("id", id).select(CONTENT_NOTE_COLS).maybeSingle();
+    let upd = await supabase.from(CONTENT_NOTES_TABLE).update(patch).eq("id", id).select(CONTENT_NOTE_COLS_TS).maybeSingle();
+    if (upd.error && isMissingColumn(upd.error)) {
+      upd = await supabase.from(CONTENT_NOTES_TABLE).update(patch).eq("id", id).select(CONTENT_NOTE_COLS).maybeSingle();
+    }
     if (upd.error) {
       if (isMissingTable(upd.error)) return res.status(503).json({ error: "The content-notes table isn't set up yet.", setupNeeded: true });
       throw new Error(upd.error.message);

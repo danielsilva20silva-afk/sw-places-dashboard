@@ -101,3 +101,43 @@ test("email failure never fails the note creation", async () => {
   assert.equal(res.statusCode, 200);
   assert.equal(store.length, 1);
 });
+
+// A Supabase mock where the timestamp column isn't migrated: any select whose column list
+// includes "timestamp_seconds" fails as Postgres would (42703), the base-column select
+// succeeds. Exercises the handler's fall-back so notes never vanish before the ALTER runs.
+function mockSupabaseNoTsColumn(store) {
+  return {
+    from() {
+      const ctx = {};
+      const api = {
+        select(cols) { ctx.cols = String(cols); return api; },
+        order() {
+          if (ctx.cols.includes("timestamp_seconds")) return Promise.resolve({ data: null, error: { code: "42703", message: 'column brandon_content_notes.timestamp_seconds does not exist' } });
+          return Promise.resolve({ data: [...store].reverse(), error: null });
+        },
+      };
+      return api;
+    },
+  };
+}
+
+test("GET falls back to base columns when timestamp_seconds isn't migrated (notes still load)", async () => {
+  const store = [
+    { id: "a", note: "first", status: "open", created_at: "2027-01-01" },
+    { id: "b", note: "second", status: "open", created_at: "2027-01-02" },
+  ];
+  const res = mockRes();
+  await handleContentNotes({ method: "GET" }, res, mockSupabaseNoTsColumn(store));
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(res.body.map((n) => n.id), ["b", "a"]); // not hidden as a "missing table"
+});
+
+test("POST persists timestamp_seconds when the column exists", async () => {
+  const store = [];
+  const res = mockRes();
+  delete process.env.RESEND_API_KEY;
+  await captureLogs(() => handleContentNotes({ method: "POST", body: { note: "fix the cut", post_id: "p1", post_title: "Reel", timestamp_seconds: 42 } }, res, mockSupabase(store)));
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.timestamp_seconds, 42);
+  assert.equal(store.length, 1);
+});

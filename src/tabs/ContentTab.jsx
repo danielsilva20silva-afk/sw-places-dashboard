@@ -4,6 +4,8 @@ import LoadingBar from "../components/LoadingBar";
 import { GOLD } from "../constants";
 import { ymd, addMonths, startOfWeekMon, addDays } from "../calendarUtils";
 import { canEditPost, readOnlyReason, lisbonToday, isPastDay, withDay, postMonth, samePost, platformChoices, samePlatforms } from "../contentEdit";
+import { mergeEditedPost } from "../../api/_adapters/contentUpdate";
+import { formatTimestamp, normalizeTimestampSeconds } from "../../api/_adapters/contentNotes";
 
 // Brandon-only "Content" page: a month calendar of Brandon's posting schedule, proxied
 // from Silva OS (api/brandon-store.js?resource=content-calendar). Three edits only, saved
@@ -165,15 +167,45 @@ function NoteBadge({ notes, size = 8 }) {
 }
 
 // ── note composer + items ─────────────────────────────────────────────────────
-function NoteComposer({ placeholder, onSubmit, compact }) {
+// Parse an "m:ss" (or bare-seconds) string back to whole seconds, or null if invalid.
+function parseMmSs(str) {
+  const m = String(str).trim().match(/^(\d+):([0-5]?\d)$/);
+  if (m) return Number(m[1]) * 60 + Number(m[2]);
+  return normalizeTimestampSeconds(str); // bare seconds fallback
+}
+
+// Editable/removable timestamp chip shown in the composer once a position is captured.
+function TimestampChip({ seconds, onChange, onRemove }) {
+  const [txt, setTxt] = useState(formatTimestamp(seconds));
+  // Reformat to canonical m:ss on commit (no effect needed — `seconds` only ever changes
+  // through this very onChange, so there's nothing external to sync back).
+  const commit = () => { const p = parseMmSs(txt); if (p != null) { setTxt(formatTimestamp(p)); onChange(p); } else setTxt(formatTimestamp(seconds)); };
+  return (
+    <span style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "3px 6px 3px 9px", borderRadius: 999, border: `1px solid ${GOLD}`, background: GOLD + "1A", fontSize: 12, fontWeight: 600, color: "var(--text, #111)" }}>
+      <span style={{ color: muted }}>at</span>
+      <input value={txt} onChange={(e) => setTxt(e.target.value)} onBlur={commit}
+        onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); commit(); } }}
+        aria-label="Note timestamp (m:ss)"
+        style={{ width: 42, border: "none", background: "transparent", font: "inherit", fontWeight: 700, color: "var(--text, #111)", outline: "none", textAlign: "center", padding: 0 }} />
+      <button type="button" onClick={onRemove} aria-label="Remove timestamp"
+        style={{ border: "none", background: "transparent", cursor: "pointer", color: muted, fontSize: 13, lineHeight: 1, padding: "0 2px" }}>✕</button>
+    </span>
+  );
+}
+
+// `playerTime` (seconds, or null when there's no video) drives the "Add note at m:ss"
+// button; onSubmit gets (text, timestampSeconds|null).
+function NoteComposer({ placeholder, onSubmit, compact, playerTime }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const [ts, setTs] = useState(null); // captured timestamp, or null
+  const canStamp = typeof playerTime === "number";
   const send = async () => {
     const t = text.trim();
     if (!t || busy) return;
     setBusy(true); setErr("");
-    try { await onSubmit(t); setText(""); }
+    try { await onSubmit(t, ts); setText(""); setTs(null); }
     catch (e) { setErr(e?.message || "Couldn't save the note."); }
     finally { setBusy(false); }
   };
@@ -182,8 +214,11 @@ function NoteComposer({ placeholder, onSubmit, compact }) {
       <textarea value={text} onChange={(e) => setText(e.target.value)} rows={compact ? 2 : 3}
         placeholder={placeholder || "Add a note…"} style={inputStyle} />
       {err && <p style={{ color: "var(--danger, #DC2626)", fontSize: 12, margin: "4px 0 0" }}>{err}</p>}
-      <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 6 }}>
-        <button onClick={send} disabled={busy || !text.trim()} style={primaryBtn({ opacity: busy || !text.trim() ? 0.5 : 1, cursor: busy || !text.trim() ? "default" : "pointer" })}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 6, flexWrap: "wrap" }}>
+        {canStamp && (ts == null
+          ? <button type="button" onClick={() => setTs(Math.max(0, Math.floor(playerTime || 0)))} style={ghostBtn({ fontSize: 12, fontWeight: 600 })}>+ Add note at {formatTimestamp(playerTime || 0)}</button>
+          : <TimestampChip seconds={ts} onChange={setTs} onRemove={() => setTs(null)} />)}
+        <button onClick={send} disabled={busy || !text.trim()} style={primaryBtn({ marginLeft: "auto", opacity: busy || !text.trim() ? 0.5 : 1, cursor: busy || !text.trim() ? "default" : "pointer" })}>
           {busy ? "Sending…" : "Send"}
         </button>
       </div>
@@ -198,7 +233,7 @@ function noteScopeLabel(n) {
   return "General";
 }
 
-function NoteItem({ note, isAdmin, onUpdate, showContext }) {
+function NoteItem({ note, isAdmin, onUpdate, showContext, onSeek }) {
   const [reply, setReply] = useState(note.reply || "");
   const [busy, setBusy] = useState(false);
   const open = note.status !== "done";
@@ -209,12 +244,18 @@ function NoteItem({ note, isAdmin, onUpdate, showContext }) {
     finally { setBusy(false); }
   };
   const when = note.created_at ? new Date(note.created_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
+  const ts = normalizeTimestampSeconds(note.timestamp_seconds);
+  const tsLabel = ts == null ? "" : formatTimestamp(ts);
   return (
     <div style={{ background: "var(--surface-2, #F8F7F4)", border: "1px solid var(--border, #EBEBEB)", borderLeft: `3px solid ${color}`, borderRadius: 10, padding: "9px 11px" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 4 }}>
         <span style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "1px 7px", borderRadius: 999, fontSize: 10.5, fontWeight: 700, color, border: `1px solid ${color}`, background: "transparent" }}>
           <span style={{ width: 6, height: 6, borderRadius: "50%", background: color }} />{open ? "Open" : "Done"}
         </span>
+        {tsLabel && (onSeek
+          ? <button type="button" onClick={() => onSeek(ts)} title="Jump to this moment"
+              style={{ display: "inline-flex", alignItems: "center", gap: 4, padding: "1px 8px", borderRadius: 999, border: `1px solid ${GOLD}`, background: GOLD + "1A", color: "var(--text, #111)", fontSize: 10.5, fontWeight: 700, cursor: "pointer" }}>▶ {tsLabel}</button>
+          : <span style={{ padding: "1px 8px", borderRadius: 999, border: `1px solid ${GOLD}`, background: GOLD + "1A", color: "var(--text, #111)", fontSize: 10.5, fontWeight: 700 }}>{tsLabel}</span>)}
         {showContext && <span style={{ fontSize: 11, color: muted, fontWeight: 600 }}>{noteScopeLabel(note)}</span>}
         {when && <span style={{ fontSize: 11, color: faint, marginLeft: "auto" }}>{when}</span>}
       </div>
@@ -243,16 +284,16 @@ function NoteItem({ note, isAdmin, onUpdate, showContext }) {
 
 // List of scoped notes + a composer. Used in the post popover, day popover, the
 // general-note modal and (list only) the all-notes panel.
-function NotesSection({ title, notes, scope, isAdmin, onCreate, onUpdate, showContext }) {
+function NotesSection({ title, notes, scope, isAdmin, onCreate, onUpdate, showContext, playerTime, onSeek }) {
   return (
     <div>
       {title && <h3 style={{ fontSize: 13, fontWeight: 700, color: "var(--text, #111)", margin: "0 0 8px" }}>{title}</h3>}
       {notes.length > 0 && (
         <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 10 }}>
-          {notes.map((n) => <NoteItem key={n.id} note={n} isAdmin={isAdmin} onUpdate={onUpdate} showContext={showContext} />)}
+          {notes.map((n) => <NoteItem key={n.id} note={n} isAdmin={isAdmin} onUpdate={onUpdate} showContext={showContext} onSeek={onSeek} />)}
         </div>
       )}
-      {onCreate && <NoteComposer placeholder="Add a note or request…" compact onSubmit={(text) => onCreate({ ...scope, note: text })} />}
+      {onCreate && <NoteComposer placeholder="Add a note or request…" compact playerTime={playerTime} onSubmit={(text, ts) => onCreate({ ...scope, note: text, timestamp_seconds: ts })} />}
     </div>
   );
 }
@@ -330,9 +371,12 @@ function PostEditor({ post, onSave, onDone, onDirty }) {
   );
 }
 
-// ── post detail popover (thumbnail + meta + edit + notes) ──
-function PostPopover({ post, notes, isAdmin, onCreate, onUpdate, onSave, onClose }) {
+// ── post detail popover (media + meta + edit + notes) ──
+function PostPopover({ post, notes, isAdmin, onCreate, onUpdate, onSave, onClose, onExpire }) {
   const [editing, setEditing] = useState(false);
+  const videoRef = useRef(null);
+  const [playerTime, setPlayerTime] = useState(0);   // live position, for "Add note at m:ss"
+  const [expired, setExpired] = useState(false);      // signed URL 403/410'd on play
   const dirtyRef = useRef(false);
   const setDirty = useCallback((d) => { dirtyRef.current = d; }, []);
   // A stray tap outside (or Esc) never throws away a half-written caption unasked.
@@ -340,6 +384,15 @@ function PostPopover({ post, notes, isAdmin, onCreate, onUpdate, onSave, onClose
     if (dirtyRef.current && !window.confirm("Discard your changes?")) return;
     onClose();
   }, [onClose]);
+  // Click a note's m:ss chip → seek the player there and play.
+  const seekTo = useCallback((sec) => {
+    const v = videoRef.current;
+    if (!v) return;
+    try { v.currentTime = Math.max(0, Number(sec) || 0); v.play?.().catch(() => {}); } catch { /* ignore */ }
+  }, []);
+  // A signed link (~48h) can expire between the feed read and playback. Surface a clear
+  // message and refetch the calendar so reopening the post gets a fresh URL.
+  const onVideoError = useCallback(() => { setExpired(true); onExpire?.(); }, [onExpire]);
   const st = statusOf(post);
   const dateLabel = post.date ? new Date(post.date.slice(0, 10) + "T00:00:00").toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric" }) : "Not scheduled";
   const scoped = notes.filter((n) => n.post_id === post.id);
@@ -347,14 +400,32 @@ function PostPopover({ post, notes, isAdmin, onCreate, onUpdate, onSave, onClose
   // With no title of its own, the feed sends the caption's start: don't show it twice.
   const flat = (v) => v.replace(/\s+/g, " ").trim();
   const showTitle = post.title && !flat(post.caption).startsWith(flat(post.title).replace(/(…|\.\.\.)$/, "").trim());
+  const hasVideo = !!post.videoUrl;
   return (
     <ModalShell onClose={close}>
-      <div style={{ position: "relative", width: "100%", aspectRatio: "1.6", background: "var(--surface-2, #F3F4F6)", borderTopLeftRadius: 16, borderTopRightRadius: 16, overflow: "hidden", display: "flex", alignItems: "center", justifyContent: "center" }}>
-        {post.thumbnailUrl
-          ? <img src={post.thumbnailUrl} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} onError={(e) => { e.currentTarget.style.display = "none"; }} />
-          : <div style={{ display: "flex", gap: 6 }}>{(post.platforms.length ? post.platforms : ["post"]).map((p, i) => <PlatformBadge key={i} name={p} color={muted} size={22} />)}</div>}
-        <div style={{ position: "absolute", top: 10, right: 10 }}><StatusBadge status={post.status} /></div>
-      </div>
+      {hasVideo ? (
+        // Vertical-friendly: the video sizes itself (contain), capped so portrait clips fit.
+        <div style={{ position: "relative", width: "100%", background: "#000", borderTopLeftRadius: 16, borderTopRightRadius: 16, overflow: "hidden", display: "flex", justifyContent: "center" }}>
+          <video ref={videoRef} src={post.videoUrl} poster={post.thumbnailUrl || undefined}
+            controls preload="metadata" playsInline
+            onTimeUpdate={(e) => setPlayerTime(e.currentTarget.currentTime || 0)}
+            onError={onVideoError}
+            style={{ width: "100%", maxHeight: "min(68vh, 560px)", objectFit: "contain", display: "block", background: "#000" }} />
+          <div style={{ position: "absolute", top: 10, right: 10 }}><StatusBadge status={post.status} /></div>
+          {expired && (
+            <div style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", textAlign: "center", padding: 16, background: "rgba(10,10,10,0.72)", color: "#fff", fontSize: 13.5, fontWeight: 600 }}>
+              Preview expired — reopen the post to watch it again.
+            </div>
+          )}
+        </div>
+      ) : (
+        <div style={{ position: "relative", width: "100%", aspectRatio: "1.6", background: "var(--surface-2, #F3F4F6)", borderTopLeftRadius: 16, borderTopRightRadius: 16, overflow: "hidden", display: "flex", alignItems: "center", justifyContent: "center" }}>
+          {post.thumbnailUrl
+            ? <img src={post.thumbnailUrl} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} onError={(e) => { e.currentTarget.style.display = "none"; }} />
+            : <div style={{ display: "flex", gap: 6 }}>{(post.platforms.length ? post.platforms : ["post"]).map((p, i) => <PlatformBadge key={i} name={p} color={muted} size={22} />)}</div>}
+          <div style={{ position: "absolute", top: 10, right: 10 }}><StatusBadge status={post.status} /></div>
+        </div>
+      )}
       <div style={{ padding: 16 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
           {post.platforms.map((p, i) => <PlatformBadge key={i} name={p} color={st.color} size={18} />)}
@@ -374,7 +445,7 @@ function PostPopover({ post, notes, isAdmin, onCreate, onUpdate, onSave, onClose
           </>
         )}
         <div style={{ borderTop: "1px solid var(--border-soft, #F0F0F0)", paddingTop: 12 }}>
-          <NotesSection title={`Notes${scoped.length ? ` (${scoped.length})` : ""}`} notes={scoped} scope={{ post_id: post.id, post_title: postName(post) || null }} isAdmin={isAdmin} onCreate={onCreate} onUpdate={onUpdate} />
+          <NotesSection title={`Notes${scoped.length ? ` (${scoped.length})` : ""}`} notes={scoped} scope={{ post_id: post.id, post_title: postName(post) || null }} isAdmin={isAdmin} onCreate={onCreate} onUpdate={onUpdate} playerTime={hasVideo ? playerTime : null} onSeek={hasVideo ? seekTo : null} />
         </div>
       </div>
       <div style={{ padding: "0 16px 16px", textAlign: "right" }}>
@@ -654,6 +725,13 @@ export default function ContentTab() {
     setLoading(false);
     setEverLoaded(true);
   }, [loadNotes]);
+  // Refetch the calendar without the loading curtain — used when a signed video link has
+  // expired, so reopening the post picks up a freshly-signed URL.
+  const reloadQuiet = useCallback(async () => {
+    const cal = await api.getContentCalendar();
+    if (Array.isArray(cal.posts)) setPosts(cal.posts);
+    setUnavailable(!!cal.unavailable);
+  }, []);
   useEffect(() => { load(); }, [load]);
 
   // Size the wide-desktop calendar+rail row to fill the viewport below the tab header,
@@ -688,9 +766,11 @@ export default function ContentTab() {
   }, []);
   const [saving, setSaving] = useState([]); // posts with a move on its way
   const isSaving = useCallback((p) => saving.some((x) => samePost(x, p)), [saving]);
+  // Apply a write response, but keep the media (thumbnail/video) from the post as it was —
+  // calendar-write answers don't carry those fields (signed links come only from a feed read).
   const replacePost = useCallback((next) => {
-    setPosts((l) => l.map((p) => (samePost(p, next) ? next : p)));
-    setSelectedPost((p) => (samePost(p, next) ? next : p));
+    setPosts((l) => l.map((p) => (samePost(p, next) ? mergeEditedPost(p, next) : p)));
+    setSelectedPost((p) => (samePost(p, next) ? mergeEditedPost(p, next) : p));
   }, []);
   const send = useCallback((post, op, change) => api.updateContentPost({ op, postId: post.id, month: postMonth(post), ...change }), []);
 
@@ -701,7 +781,9 @@ export default function ContentTab() {
     swap(post, moved);
     setSaving((l) => [...l, moved]);
     try {
-      swap(moved, await send(post, "move", { newDate: dayKey }));
+      // Keep the media from the optimistic post (= the last feed payload) — the move
+      // response doesn't carry thumbnail/video.
+      swap(moved, mergeEditedPost(moved, await send(post, "move", { newDate: dayKey })));
       showToast("Saved");
     } catch (e) {
       swap(moved, post);
@@ -843,7 +925,7 @@ export default function ContentTab() {
         )}
       </LoadingBar>
 
-      {selectedPost && <PostPopover key={selectedPost.id} post={selectedPost} notes={notes} isAdmin={isAdmin} onCreate={createNote} onUpdate={updateNote} onSave={savePost} onClose={closePost} />}
+      {selectedPost && <PostPopover key={selectedPost.id} post={selectedPost} notes={notes} isAdmin={isAdmin} onCreate={createNote} onUpdate={updateNote} onSave={savePost} onClose={closePost} onExpire={reloadQuiet} />}
       {selectedDayKey && <DayPopover dayKey={selectedDayKey} posts={byDay[selectedDayKey] || []} notes={notes} isAdmin={isAdmin} onCreate={createNote} onUpdate={updateNote} onOpenPost={openPostFromDay} onClose={() => setSelectedDayKey(null)} />}
       {toast && (
         <div role={toast.error ? "alert" : "status"} style={{
