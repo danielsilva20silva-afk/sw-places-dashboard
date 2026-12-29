@@ -16,7 +16,9 @@ function safeUrl(u) {
   return /^https?:\/\//i.test(s) ? s : "";
 }
 
-const FOOTER_NOTE =
+// Default footer for lead-segment campaigns. Newsletter-audience sends pass their own
+// localized `footerNote` + `unsubscribeLabel` (see api/_adapters/newsletterList.js).
+const LEAD_FOOTER_NOTE =
   "You're receiving this because you enquired about properties with Brandon van Riet.";
 
 // Group an integer string with thousands commas — no locale/ICU dependency (serverless
@@ -74,6 +76,8 @@ export function renderCampaignEmail({
   intro = "",
   properties = [],
   unsubscribeUrl = "#",
+  footerNote = LEAD_FOOTER_NOTE,   // the "why you're getting this" reason line
+  unsubscribeLabel = "Unsubscribe", // the unsubscribe link's visible text (href is unchanged)
 } = {}) {
   const props = (Array.isArray(properties) ? properties : [])
     .filter((p) => p && (p.title || p.photo || p.price || p.link))
@@ -96,8 +100,8 @@ export function renderCampaignEmail({
         <tr><td>${props.map(propertyCard).join("")}</td></tr>
         <tr><td style="padding:10px 2px 0">
           <div style="border-top:1px solid #E2DED6;padding-top:16px;font-size:12px;line-height:1.6;color:#B0A99B">
-            ${esc(FOOTER_NOTE)}<br>
-            <a href="${unsub}" style="color:#8A6D2F;text-decoration:underline">Unsubscribe</a>
+            ${esc(footerNote)}<br>
+            <a href="${unsub}" style="color:#8A6D2F;text-decoration:underline">${esc(unsubscribeLabel)}</a>
           </div>
         </td></tr>
       </table>
@@ -114,7 +118,7 @@ export function renderCampaignEmail({
     const link = safeUrl(p.link);
     if (link) t.push(`  View property: ${link}`);
   }
-  t.push("", FOOTER_NOTE, `Unsubscribe: ${safeUrl(unsubscribeUrl) || unsubscribeUrl}`);
+  t.push("", footerNote, `${unsubscribeLabel}: ${safeUrl(unsubscribeUrl) || unsubscribeUrl}`);
   const text = t.join("\n");
 
   return { html, text };

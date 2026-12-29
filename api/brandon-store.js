@@ -9,7 +9,7 @@ import { neon } from "@neondatabase/serverless";
 import { renderCampaignEmail } from "./_adapters/emailTemplate.js";
 import { sanitizeContentPost, buildContentWrite, contentWriteUrl, mapContentWriteResult } from "./_adapters/contentUpdate.js";
 import { buildNoteInsert, buildNoteUpdate, noteEmail } from "./_adapters/contentNotes.js";
-import { fetchNewsletterList, groupByLanguage, newsletterRecipients, audienceLabel, normalizeLang, TEST_UNSUBSCRIBE_URL } from "./_adapters/newsletterList.js";
+import { fetchNewsletterList, groupByLanguage, newsletterRecipients, newsletterFooter, audienceLabel, normalizeLang, TEST_UNSUBSCRIBE_URL } from "./_adapters/newsletterList.js";
 import { verifyUnsub, unsubUrl } from "./_emailTokens.js";
 import { allowRequest, handleSession } from "./_session.js";
 
@@ -1458,7 +1458,7 @@ async function handleEmailSend(req, res, supabase) {
     // send; never fall back to stale data. Recipients are NOT run through suppression.
     const result = await fetchNewsletterList(fetch, { url: LISTA_URL, secret: process.env.LISTA_SHARED_SECRET });
     if (!result.ok) return res.status(503).json({ error: "Subscriber list unavailable — nothing was sent" });
-    recipients = newsletterRecipients(result.subscribers, { lang }).map((r) => ({ id: "newsletter", email: r.email, unsubscribeUrl: r.unsubscribeUrl }));
+    recipients = newsletterRecipients(result.subscribers, { lang }).map((r) => ({ id: "newsletter", email: r.email, unsubscribeUrl: r.unsubscribeUrl, lingua: r.lingua }));
     if (recipients.length === 0) return res.status(400).json({ error: "No newsletter subscribers for this selection." });
   } else {
     const [leads, suppRes] = await Promise.all([
@@ -1479,7 +1479,10 @@ async function handleEmailSend(req, res, supabase) {
     const chunk = recipients.slice(i, i + 100);
     const batch = chunk.map((r) => {
       const url = r.unsubscribeUrl; // resolved per recipient above (segment token | cancelar | test-safe)
-      const { html, text } = renderCampaignEmail({ subject, intro, properties, unsubscribeUrl: url });
+      // Newsletter sends get a localized footer by the recipient's language (test → en via
+      // the helper's fallback); lead-segment sends keep the template's default wording.
+      const footer = isNewsletter ? newsletterFooter(r.lingua) : {};
+      const { html, text } = renderCampaignEmail({ subject, intro, properties, unsubscribeUrl: url, ...footer });
       return {
         from, to: [r.email], subject,
         html: isTest ? `<div style="background:#FEF3C7;padding:10px 14px;font-family:sans-serif;font-size:13px;color:#92400E">TEST SEND — this is a preview to ${esc(r.email)}</div>${html}` : html,

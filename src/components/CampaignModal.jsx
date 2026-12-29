@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { GOLD } from "../constants";
 import * as api from "../api";
 import { selectChevron } from "../selectStyle";
+import { newsletterFooter } from "../../api/_adapters/newsletterList";
 
 // Website-newsletter language options (All + the four the BSV list uses).
 const LANG_OPTIONS = [["", "All languages"], ["en", "EN"], ["pt", "PT"], ["fr", "FR"], ["de", "DE"]];
@@ -125,9 +126,11 @@ export default function CampaignModal({
   };
 
   const cleanProps = properties.filter((p) => p.title || p.photo || p.price || p.link);
+  // Preview reflects the real footer: newsletter → localized by the chosen language
+  // ("all" falls back to EN); lead segment → the template's default wording.
   const previewHtml = useMemo(
-    () => renderCampaignEmail({ subject, intro, properties: cleanProps, unsubscribeUrl: "#preview" }).html,
-    [subject, intro, cleanProps, renderCampaignEmail]
+    () => renderCampaignEmail({ subject, intro, properties: cleanProps, unsubscribeUrl: "#preview", ...(isNewsletter ? newsletterFooter(lang) : {}) }).html,
+    [subject, intro, cleanProps, renderCampaignEmail, isNewsletter, lang]
   );
 
   const setProp = (i, key, val) => setProperties((ps) => ps.map((p, j) => (j === i ? { ...p, [key]: val } : p)));

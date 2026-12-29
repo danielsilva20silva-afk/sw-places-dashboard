@@ -97,14 +97,39 @@ export function filterByLang(subscribers, lang) {
   return l ? list.filter((s) => s.lingua === l) : list.slice();
 }
 
-// Resolve the actual send recipients for a newsletter campaign: { email, unsubscribeUrl }
-// per subscriber, where unsubscribeUrl is the upstream cancelar link VERBATIM. There is
-// no suppression step and no filtering beyond the language pick — by design.
+// Resolve the actual send recipients for a newsletter campaign: { email, unsubscribeUrl,
+// lingua } per subscriber, where unsubscribeUrl is the upstream cancelar link VERBATIM and
+// lingua drives the localized footer. There is no suppression step and no filtering beyond
+// the language pick — by design.
 export function newsletterRecipients(subscribers, { lang } = {}) {
   return filterByLang(subscribers, lang).map((sub) => ({
     email: sub.email,
     unsubscribeUrl: sub.cancelar,
+    lingua: sub.lingua,
   }));
+}
+
+// Localized email footer for newsletter (website-subscriber) sends — the reason line and
+// the unsubscribe link's visible label, by the recipient's own language. The unsubscribe
+// HREF is NOT here: it stays the subscriber's own cancelar URL, verbatim. Lead-segment
+// campaigns never use these (they keep the template's default English wording).
+export const NEWSLETTER_FOOTER_NOTE = {
+  en: "You're receiving this because you subscribed to updates from Blue Sky Villas.",
+  pt: "Recebe este email porque subscreveu as novidades da Blue Sky Villas.",
+  fr: "Vous recevez cet email car vous êtes inscrit aux nouvelles de Blue Sky Villas.",
+  de: "Sie erhalten diese E-Mail, weil Sie die Neuigkeiten von Blue Sky Villas abonniert haben.",
+};
+export const NEWSLETTER_UNSUBSCRIBE_LABEL = {
+  en: "Unsubscribe",
+  pt: "Cancelar subscrição",
+  fr: "Se désinscrire",
+  de: "Abbestellen",
+};
+
+// { footerNote, unsubscribeLabel } for a recipient's language. Unknown/missing → English.
+export function newsletterFooter(lingua) {
+  const l = normalizeLang(lingua) || "en";
+  return { footerNote: NEWSLETTER_FOOTER_NOTE[l], unsubscribeLabel: NEWSLETTER_UNSUBSCRIBE_LABEL[l] };
 }
 
 // Human label recorded on the campaign so the Campaigns view shows what was targeted.

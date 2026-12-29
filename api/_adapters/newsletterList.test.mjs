@@ -2,9 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   fetchNewsletterList, groupByLanguage, filterByLang, newsletterRecipients,
-  audienceLabel, normalizeLang, parseSubscriber, reasonForStatus,
-  NEWSLETTER_LANGS, TEST_UNSUBSCRIBE_URL,
+  audienceLabel, normalizeLang, parseSubscriber, reasonForStatus, newsletterFooter,
+  NEWSLETTER_LANGS, TEST_UNSUBSCRIBE_URL, NEWSLETTER_FOOTER_NOTE, NEWSLETTER_UNSUBSCRIBE_LABEL,
 } from "./newsletterList.js";
+import { renderCampaignEmail } from "./emailTemplate.js";
 
 // A fake Response good enough for the adapter (status, ok, json()).
 function resp(status, body, { throwJson = false } = {}) {
@@ -154,6 +155,65 @@ test("newsletterRecipients filters by language when one is given", () => {
   assert.deepEqual(newsletterRecipients(subs, { lang: "en" }).map((r) => r.email), ["a@x.com", "c@x.com"]);
   assert.deepEqual(newsletterRecipients(subs, { lang: "de" }).map((r) => r.email), ["d@x.com"]);
   assert.deepEqual(newsletterRecipients(subs, { lang: "fr" }).map((r) => r.email), []);
+});
+
+test("newsletterRecipients carries each subscriber's language (for the localized footer)", () => {
+  const subs = OK_BODY.subscritores.map(parseSubscriber);
+  const recips = newsletterRecipients(subs);
+  assert.deepEqual(recips.find((r) => r.email === "b@x.com"), {
+    email: "b@x.com", unsubscribeUrl: "https://sales.blue-sky-villas.com/api/subscricao?cancelar=TB&l=pt", lingua: "pt",
+  });
+});
+
+// ── localized newsletter footer, all four languages ──
+test("newsletterFooter returns the right reason line + unsubscribe label per language", () => {
+  for (const l of NEWSLETTER_LANGS) {
+    assert.deepEqual(newsletterFooter(l), { footerNote: NEWSLETTER_FOOTER_NOTE[l], unsubscribeLabel: NEWSLETTER_UNSUBSCRIBE_LABEL[l] });
+  }
+  // Spot-check the exact strings.
+  assert.equal(newsletterFooter("en").footerNote, "You're receiving this because you subscribed to updates from Blue Sky Villas.");
+  assert.equal(newsletterFooter("pt").footerNote, "Recebe este email porque subscreveu as novidades da Blue Sky Villas.");
+  assert.equal(newsletterFooter("fr").footerNote, "Vous recevez cet email car vous êtes inscrit aux nouvelles de Blue Sky Villas.");
+  assert.equal(newsletterFooter("de").footerNote, "Sie erhalten diese E-Mail, weil Sie die Neuigkeiten von Blue Sky Villas abonniert haben.");
+  assert.deepEqual(NEWSLETTER_UNSUBSCRIBE_LABEL, { en: "Unsubscribe", pt: "Cancelar subscrição", fr: "Se désinscrire", de: "Abbestellen" });
+});
+
+test("newsletterFooter falls back to English for unknown/missing language", () => {
+  assert.equal(newsletterFooter("es").footerNote, NEWSLETTER_FOOTER_NOTE.en);
+  assert.equal(newsletterFooter("").unsubscribeLabel, "Unsubscribe");
+  assert.equal(newsletterFooter(undefined).footerNote, NEWSLETTER_FOOTER_NOTE.en);
+});
+
+// ── end-to-end rendering: newsletter footer localized, lead footer unchanged ──
+test("rendered newsletter email localizes the footer and keeps each recipient's cancelar href", () => {
+  const subs = OK_BODY.subscritores.map(parseSubscriber);
+  for (const r of newsletterRecipients(subs)) {
+    const { html, text } = renderCampaignEmail({ subject: "s", unsubscribeUrl: r.unsubscribeUrl, ...newsletterFooter(r.lingua) });
+    const { footerNote, unsubscribeLabel } = newsletterFooter(r.lingua);
+    assert.ok(html.includes(footerNote), `HTML footer for ${r.lingua}`);
+    assert.ok(text.includes(footerNote), `text footer for ${r.lingua}`);
+    assert.ok(html.includes(`>${unsubscribeLabel}</a>`), `HTML unsubscribe label for ${r.lingua}`);
+    // Never the lead-segment wording, and the href is the subscriber's own cancelar URL.
+    assert.ok(!html.includes("enquired about properties"));
+    assert.ok(html.includes(`href="${r.unsubscribeUrl}"`));
+  }
+});
+
+test("a newsletter test send uses the EN wording with the token-free site link", () => {
+  // Test path: lingua is absent → EN fallback; link is the safe site root (no token).
+  const { html } = renderCampaignEmail({ subject: "s", unsubscribeUrl: TEST_UNSUBSCRIBE_URL, ...newsletterFooter(undefined) });
+  assert.ok(html.includes(NEWSLETTER_FOOTER_NOTE.en));
+  assert.ok(html.includes(">Unsubscribe</a>"));
+  assert.ok(html.includes(`href="${TEST_UNSUBSCRIBE_URL}"`));
+  assert.ok(!/cancelar=/.test(html));
+});
+
+test("a lead-segment email keeps the original wording (no newsletter footer applied)", () => {
+  const { html, text } = renderCampaignEmail({ subject: "s", unsubscribeUrl: "https://dash/api/brandon-store?resource=unsubscribe&id=42&t=abc" });
+  assert.ok(html.includes("enquired about properties with Brandon van Riet"));
+  assert.ok(text.includes("enquired about properties with Brandon van Riet"));
+  // And none of the newsletter reason lines leak in.
+  for (const l of NEWSLETTER_LANGS) assert.ok(!html.includes(NEWSLETTER_FOOTER_NOTE[l]));
 });
 
 test("filterByLang treats blank/unknown language as 'all'", () => {
