@@ -9,6 +9,7 @@ import { neon } from "@neondatabase/serverless";
 import { renderCampaignEmail } from "./_adapters/emailTemplate.js";
 import { sanitizeContentPost, buildContentWrite, contentWriteUrl, mapContentWriteResult } from "./_adapters/contentUpdate.js";
 import { buildNoteInsert, buildNoteUpdate, noteEmail } from "./_adapters/contentNotes.js";
+import { fetchNewsletterList, groupByLanguage, newsletterRecipients, audienceLabel, normalizeLang, TEST_UNSUBSCRIBE_URL } from "./_adapters/newsletterList.js";
 import { verifyUnsub, unsubUrl } from "./_emailTokens.js";
 import { allowRequest, handleSession } from "./_session.js";
 
@@ -1370,12 +1371,43 @@ async function handleEmailCampaigns(req, res, supabase) {
   return res.status(405).json({ error: "Method not allowed" });
 }
 
-// ── send (test or to a segment) ──
-// POST { test?:bool, testEmail?, segmentKey, subject, intro, properties[] }.
-// Recipients are resolved SERVER-SIDE (fetch leads + suppression + recompute the
-// segment) so the client can never widen the audience. Sends via Resend batch
-// (≤100/call) with a per-recipient unsubscribe link + List-Unsubscribe header,
-// records the campaign + per-lead events, and notes each lead.
+// ── newsletter audience (BSV website list — external, READ-ONLY, never cached) ──
+// The list URL isn't a secret (overridable for testing); the secret is env-only and
+// never logged or sent to the frontend. The shared secret lives in LISTA_SHARED_SECRET
+// on the brandon-dashboard Vercel project.
+const LISTA_URL = process.env.LISTA_URL || "https://bsv-backend.vercel.app/api/lista";
+const EMPTY_LANG_COUNTS = { en: 0, pt: 0, fr: 0, de: 0 };
+
+// GET → { total, byLanguage:{en,pt,fr,de} } ONLY. Fetches the list fresh every time
+// (rule: never persist/cache). Emails and cancelar tokens NEVER reach the client. Any
+// upstream failure degrades to a soft { unavailable:true, reason } (HTTP 200) so the UI
+// shows the error and blocks Send for this audience — it never falls back to stale data.
+async function handleNewsletterSubscribers(req, res) {
+  if (req.method !== "GET") {
+    res.setHeader("Allow", "GET");
+    return res.status(405).json({ error: "Method not allowed" });
+  }
+  const secret = process.env.LISTA_SHARED_SECRET;
+  if (!secret) {
+    return res.status(200).json({ total: 0, byLanguage: { ...EMPTY_LANG_COUNTS }, unavailable: true, reason: "not-configured" });
+  }
+  const result = await fetchNewsletterList(fetch, { url: LISTA_URL, secret });
+  if (!result.ok) {
+    return res.status(200).json({ total: 0, byLanguage: { ...EMPTY_LANG_COUNTS }, unavailable: true, reason: result.reason });
+  }
+  const { total, byLanguage } = groupByLanguage(result.subscribers);
+  return res.status(200).json({ total, byLanguage });
+}
+
+// ── send (test, to a segment, or to the website newsletter audience) ──
+// POST { test?:bool, testEmail?, subject, intro, properties[],
+//        audience?:"newsletter", lang?:"en"|"pt"|"fr"|"de",   ← newsletter audience
+//        segmentKey }.                                         ← lead-segment audience
+// Segment recipients are resolved SERVER-SIDE (leads + suppression + recompute) so the
+// client can never widen the audience. Newsletter recipients are fetched fresh from the
+// external BSV list at send time (never cached), with each recipient's own `cancelar`
+// unsubscribe link, and are NOT run through the suppression table. Sends via Resend batch
+// (≤100/call) with a per-recipient unsubscribe link + List-Unsubscribe header.
 async function handleEmailSend(req, res, supabase) {
   if (req.method !== "POST") {
     res.setHeader("Allow", "POST");
@@ -1387,14 +1419,17 @@ async function handleEmailSend(req, res, supabase) {
   const intro = s(b.intro);
   const properties = Array.isArray(b.properties) ? b.properties : [];
   const segmentKey = s(b.segmentKey).trim();
+  // Audience source: "" (lead segment, the default) or "newsletter" (BSV website list).
+  const isNewsletter = s(b.audience).trim().toLowerCase() === "newsletter";
+  const lang = normalizeLang(b.lang); // null = all languages
   if (!subject) return res.status(400).json({ error: "Subject is required." });
 
   // Custom segments live in the DB — load the referenced ones so a custom:<id> key
   // resolves exactly like a built-in does, for validation, recipient resolution AND
-  // the recorded campaign name. (Only when needed; built-in sends skip the query.)
+  // the recorded campaign name. (Only when needed; built-in + newsletter sends skip it.)
   let customSegs = [];
-  if (!isTest && segmentKey.startsWith("custom:")) customSegs = await loadCustomSegments(supabase);
-  if (!isTest && !findSegment(segmentKey, customSegs)) return res.status(400).json({ error: "Pick a valid segment." });
+  if (!isTest && !isNewsletter && segmentKey.startsWith("custom:")) customSegs = await loadCustomSegments(supabase);
+  if (!isTest && !isNewsletter && !findSegment(segmentKey, customSegs)) return res.status(400).json({ error: "Pick a valid segment." });
 
   // Confirm the tables exist up front (any one query is enough) so a send never
   // half-completes against a missing schema.
@@ -1407,13 +1442,24 @@ async function handleEmailSend(req, res, supabase) {
   const from = process.env.NEWSLETTER_FROM || process.env.NOTIFY_FROM_EMAIL || "Brandon van Riet <onboarding@resend.dev>";
   const apiKey = process.env.RESEND_API_KEY;
 
-  // Resolve recipients.
-  let recipients; // [{ id, email }]
+  // Resolve recipients. Each carries its OWN unsubscribeUrl so rule 1 is applied per
+  // recipient at build time: segment leads → the dashboard's tokenised unsubscribe;
+  // newsletter subscribers → the upstream `cancelar` link verbatim; any test → a safe
+  // link that can't cancel a real subscriber.
+  let recipients; // [{ id, email, unsubscribeUrl }]
   let allLeads = null; // kept for the post-send timeline notes (avoids a re-fetch)
   if (isTest) {
     const testEmail = s(b.testEmail).trim() || s(process.env.NOTIFY_TEST_EMAIL).trim();
     if (!testEmail) return res.status(400).json({ error: "No test address. Set NOTIFY_TEST_EMAIL or enter an email." });
-    recipients = [{ id: "test", email: testEmail }];
+    const unsubscribeUrl = isNewsletter ? TEST_UNSUBSCRIBE_URL : `${origin}/api/brandon-store?resource=unsubscribe&id=test&t=preview`;
+    recipients = [{ id: "test", email: testEmail, unsubscribeUrl }];
+  } else if (isNewsletter) {
+    // Fetch the list FRESH, right now — never cached. On any failure, abort the whole
+    // send; never fall back to stale data. Recipients are NOT run through suppression.
+    const result = await fetchNewsletterList(fetch, { url: LISTA_URL, secret: process.env.LISTA_SHARED_SECRET });
+    if (!result.ok) return res.status(503).json({ error: "Subscriber list unavailable — nothing was sent" });
+    recipients = newsletterRecipients(result.subscribers, { lang }).map((r) => ({ id: "newsletter", email: r.email, unsubscribeUrl: r.unsubscribeUrl }));
+    if (recipients.length === 0) return res.status(400).json({ error: "No newsletter subscribers for this selection." });
   } else {
     const [leads, suppRes] = await Promise.all([
       fetchCompositeLeads(),
@@ -1422,7 +1468,7 @@ async function handleEmailSend(req, res, supabase) {
     if (suppRes.error && !isMissingTable(suppRes.error)) throw new Error(suppRes.error.message);
     allLeads = leads;
     const suppressed = new Set((suppRes.data || []).map((r) => String(r.lead_id)));
-    recipients = recipientsForSegment(leads, suppressed, segmentKey, customSegs).map((l) => ({ id: l.id, email: l.email }));
+    recipients = recipientsForSegment(leads, suppressed, segmentKey, customSegs).map((l) => ({ id: l.id, email: l.email, unsubscribeUrl: unsubUrl(origin, l.id) }));
     if (recipients.length === 0) return res.status(400).json({ error: "This segment has no emailable recipients." });
   }
 
@@ -1432,7 +1478,7 @@ async function handleEmailSend(req, res, supabase) {
   for (let i = 0; i < recipients.length; i += 100) {
     const chunk = recipients.slice(i, i + 100);
     const batch = chunk.map((r) => {
-      const url = isTest ? `${origin}/api/brandon-store?resource=unsubscribe&id=test&t=preview` : unsubUrl(origin, r.id);
+      const url = r.unsubscribeUrl; // resolved per recipient above (segment token | cancelar | test-safe)
       const { html, text } = renderCampaignEmail({ subject, intro, properties, unsubscribeUrl: url });
       return {
         from, to: [r.email], subject,
@@ -1472,31 +1518,37 @@ async function handleEmailSend(req, res, supabase) {
     return res.status(200).json({ ok: true, test: true, simulated, sent: sent.length, failed: failed.length });
   }
 
-  // Record the campaign, its per-lead events, and a note on each sent lead.
-  const seg = findSegment(segmentKey, customSegs);
+  // Record the campaign (aggregate counts + the audience it targeted). For newsletter
+  // sends we DELIBERATELY store only the summary — never the per-subscriber events (that
+  // would persist subscriber emails, which rule 3 forbids) and never a lead note (these
+  // recipients aren't leads). Segment sends keep their per-lead events + timeline notes.
+  const recordedKey = isNewsletter ? `newsletter:${lang || "all"}` : segmentKey;
+  const recordedName = isNewsletter ? audienceLabel(lang) : (findSegment(segmentKey, customSegs)?.name || segmentKey);
   let campaignId = null;
   try {
     const { data: camp, error: campErr } = await supabase.from(CAMPAIGNS_TABLE).insert({
-      subject, segment_key: segmentKey, segment_name: seg?.name || segmentKey, intro, properties,
+      subject, segment_key: recordedKey, segment_name: recordedName, intro, properties,
       status: "sent", recipient_count: recipients.length, sent_count: sent.length,
       sent_at: new Date().toISOString(),
     }).select("id").single();
     if (campErr) throw new Error(campErr.message);
     campaignId = camp?.id || null;
 
-    const events = [
-      ...sent.map((r) => ({ campaign_id: campaignId, lead_id: String(r.id), email: r.email, status: "sent" })),
-      ...failed.map((r) => ({ campaign_id: campaignId, lead_id: String(r.id), email: r.email, status: "failed" })),
-    ];
-    if (events.length) await supabase.from(EVENTS_TABLE).insert(events);
+    if (!isNewsletter && campaignId) {
+      const events = [
+        ...sent.map((r) => ({ campaign_id: campaignId, lead_id: String(r.id), email: r.email, status: "sent" })),
+        ...failed.map((r) => ({ campaign_id: campaignId, lead_id: String(r.id), email: r.email, status: "failed" })),
+      ];
+      if (events.length) await supabase.from(EVENTS_TABLE).insert(events);
+    }
   } catch (e) {
     console.error("[emails] record campaign:", e?.message);
   }
 
-  // Timeline note on each successfully-emailed Supabase lead (best-effort). Run the
-  // read-modify-writes CONCURRENTLY (each targets a distinct lead row) so a large
-  // send doesn't serialise hundreds of round-trips into a function timeout.
-  if (campaignId || simulated) {
+  // Timeline note on each successfully-emailed Supabase lead (best-effort). Segment sends
+  // only — newsletter subscribers have no lead row. Run the read-modify-writes CONCURRENTLY
+  // (each targets a distinct lead row) so a large send doesn't serialise into a timeout.
+  if (!isNewsletter && (campaignId || simulated)) {
     const leads = allLeads || await fetchCompositeLeads().catch(() => []);
     const byId = new Map(leads.map((l) => [String(l.id), l]));
     await Promise.all(sent.map((r) => {
@@ -1901,8 +1953,8 @@ export default async function handler(req, res) {
   if (resource === "meta-pull" && !serverConfig.adsInsights) {
     return res.status(403).json({ error: "Indisponível para este cliente." });
   }
-  // Emails feature (segments / campaigns / suppression) — brandon-only.
-  if ((resource === "email-campaigns" || resource === "email-suppression" || resource === "email-send" || resource === "email-segments") && !serverConfig.emailsEnabled) {
+  // Emails feature (segments / campaigns / suppression / newsletter audience) — brandon-only.
+  if ((resource === "email-campaigns" || resource === "email-suppression" || resource === "email-send" || resource === "email-segments" || resource === "newsletter-subscribers") && !serverConfig.emailsEnabled) {
     return res.status(403).json({ error: "Emails aren't available for this client." });
   }
   // Properties feature (live BSV listings from the external Neon DB) — brandon-only.
@@ -1914,9 +1966,9 @@ export default async function handler(req, res) {
   if ((resource === "content-calendar" || resource === "content-update" || resource === "content-notes") && !serverConfig.contentEnabled) {
     return res.status(403).json({ error: "The content calendar isn't available for this client." });
   }
-  const KNOWN = ["links", "templates", "greetings", "actions", "archive", "ads-insights", "meta-pull", "email-campaigns", "email-suppression", "email-send", "email-segments", "properties", "content-calendar", "content-update", "content-notes"];
+  const KNOWN = ["links", "templates", "greetings", "actions", "archive", "ads-insights", "meta-pull", "email-campaigns", "email-suppression", "email-send", "email-segments", "newsletter-subscribers", "properties", "content-calendar", "content-update", "content-notes"];
   if (!KNOWN.includes(resource)) {
-    return res.status(400).json({ error: "resource inválido (usa 'links', 'templates', 'greetings', 'actions', 'archive', 'ads-insights', 'meta-pull', 'email-campaigns', 'email-suppression', 'email-send', 'email-segments', 'properties', 'content-calendar', 'content-update', 'content-notes' ou 'unsubscribe')." });
+    return res.status(400).json({ error: "resource inválido (usa 'links', 'templates', 'greetings', 'actions', 'archive', 'ads-insights', 'meta-pull', 'email-campaigns', 'email-suppression', 'email-send', 'email-segments', 'newsletter-subscribers', 'properties', 'content-calendar', 'content-update', 'content-notes' ou 'unsubscribe')." });
   }
 
   // Reads and writes need a signed-in session, new resources included. Left out: meta-pull
@@ -1955,6 +2007,17 @@ export default async function handler(req, res) {
     } catch (err) {
       console.error("brandon-store [content-update] error:", err?.message || err);
       return res.status(500).json({ error: "error", message: "Something went wrong. Try again." });
+    }
+  }
+
+  // Newsletter audience count — reads the external BSV list over HTTP (never Supabase,
+  // never stored), so route it before the Supabase context check. Degrades on its own.
+  if (resource === "newsletter-subscribers") {
+    try {
+      return await handleNewsletterSubscribers(req, res);
+    } catch (err) {
+      console.error("brandon-store [newsletter-subscribers] error:", err?.message || err);
+      return res.status(200).json({ total: 0, byLanguage: { en: 0, pt: 0, fr: 0, de: 0 }, unavailable: true, reason: "error" });
     }
   }
 

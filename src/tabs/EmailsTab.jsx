@@ -86,6 +86,7 @@ export default function EmailsTab({ leads = [], suppressedIds }) {
   const [campaigns, setCampaigns] = useState([]);
   const [customRows, setCustomRows] = useState([]); // user-defined segments from the DB
   const [listings, setListings] = useState([]); // live BSV listings for the composer
+  const [newsletterTotal, setNewsletterTotal] = useState(null); // { total, unavailable } — live, never stored
   const [setupNeeded, setSetupNeeded] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -98,7 +99,7 @@ export default function EmailsTab({ leads = [], suppressedIds }) {
 
   const refresh = useCallback(async () => {
     setLoading(true);
-    const [camp, supp, segs, props] = await Promise.all([api.getEmailCampaigns(), api.getEmailSuppressionRows(), api.getEmailSegments(), api.getProperties()]);
+    const [camp, supp, segs, props, news] = await Promise.all([api.getEmailCampaigns(), api.getEmailSuppressionRows(), api.getEmailSegments(), api.getProperties(), api.getNewsletterAudience()]);
     setCampaigns(camp.campaigns || []);
     setSetupNeeded(!!camp.setupNeeded);
     setUnavailable(!!camp.unavailable);
@@ -107,6 +108,7 @@ export default function EmailsTab({ leads = [], suppressedIds }) {
     setSuppressed(new Set(rows.map((r) => String(r.lead_id)).filter(Boolean)));
     setCustomRows(Array.isArray(segs) ? segs : []);
     setListings(Array.isArray(props?.properties) ? props.properties : []);
+    setNewsletterTotal(news ? { total: news.total, unavailable: news.unavailable } : { total: 0, unavailable: true });
     setLoading(false);
   }, []);
 
@@ -244,6 +246,12 @@ export default function EmailsTab({ leads = [], suppressedIds }) {
             <OvStat label="Unsubscribes · 30d">
               <span style={{ fontSize: 26, fontWeight: 700, color: "var(--text, #111)", lineHeight: 1.1 }}>{unsub30d}</span>
               <span style={{ fontSize: 11.5, color: faint }}>opt-outs in the last 30 days</span>
+            </OvStat>
+            <OvStat label="Newsletter · BSV">
+              <span style={{ fontSize: 26, fontWeight: 700, color: "var(--text, #111)", lineHeight: 1.1 }}>
+                {newsletterTotal == null ? "…" : newsletterTotal.unavailable ? "—" : newsletterTotal.total}
+              </span>
+              <span style={{ fontSize: 11.5, color: faint }}>{newsletterTotal?.unavailable ? "list unavailable" : "website subscribers"}</span>
             </OvStat>
           </div>
 

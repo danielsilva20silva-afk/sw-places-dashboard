@@ -1,8 +1,23 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import { createPortal } from "react-dom";
 import { GOLD } from "../constants";
 import * as api from "../api";
 import { selectChevron } from "../selectStyle";
+
+// Website-newsletter language options (All + the four the BSV list uses).
+const LANG_OPTIONS = [["", "All languages"], ["en", "EN"], ["pt", "PT"], ["fr", "FR"], ["de", "DE"]];
+
+// Map a backend failure reason → a short English message for the composer.
+function newsletterErrorMessage(reason) {
+  switch (reason) {
+    case "not-configured": return "The newsletter list isn't configured yet.";
+    case "nao-autorizado": return "Not authorized to read the newsletter list.";
+    case "sem-base": return "The newsletter database is unavailable.";
+    case "base-indisponivel": return "The newsletter service is temporarily unavailable.";
+    case "network": return "Couldn't reach the newsletter list.";
+    default: return "The newsletter list is unavailable right now.";
+  }
+}
 
 // New-campaign flow for the brandon Emails tab: pick a segment (live recipient
 // count), compose (subject + intro + 3–5 property cards), preview the real email
@@ -26,6 +41,10 @@ export default function CampaignModal({
   onClose, onSent, recipientsForSegment, renderCampaignEmail,
 }) {
   const [segmentKey, setSegmentKey] = useState(initialSegmentKey || "list:all");
+  const [audience, setAudience] = useState("segment"); // "segment" | "newsletter"
+  const [lang, setLang] = useState(""); // newsletter language filter; "" = all
+  // Newsletter audience count — fetched live when the source is picked, never cached.
+  const [newsletter, setNewsletter] = useState({ loaded: false, loading: false, total: 0, byLanguage: { en: 0, pt: 0, fr: 0, de: 0 }, unavailable: false, reason: null });
   const [subject, setSubject] = useState("");
   const [intro, setIntro] = useState("");
   const [properties, setProperties] = useState([emptyProp(), emptyProp(), emptyProp()]);
@@ -39,17 +58,47 @@ export default function CampaignModal({
   const [pickNote, setPickNote] = useState(null); // small inline note for the picker area
   const [includeUnderOffer, setIncludeUnderOffer] = useState(false); // per-campaign; auto-match opt-in for under-offer public listings
 
-  const recipientCount = useMemo(
+  const isNewsletter = audience === "newsletter";
+
+  // Fetch the newsletter count live the first time the source is picked (and on retry,
+  // which resets `loaded`). Nothing is cached across composer sessions.
+  useEffect(() => {
+    if (!isNewsletter || newsletter.loaded || newsletter.loading) return;
+    let alive = true;
+    setNewsletter((n) => ({ ...n, loading: true }));
+    api.getNewsletterAudience().then((data) => {
+      if (!alive) return;
+      setNewsletter({ loaded: true, loading: false, total: data.total, byLanguage: data.byLanguage, unavailable: data.unavailable, reason: data.reason });
+    });
+    return () => { alive = false; };
+  }, [isNewsletter, newsletter.loaded, newsletter.loading]);
+  const retryNewsletter = () => setNewsletter((n) => ({ ...n, loaded: false, unavailable: false, reason: null }));
+
+  const segmentCount = useMemo(
     () => recipientsForSegment(leads, suppressed, segmentKey, customSegments).length,
     [leads, suppressed, segmentKey, recipientsForSegment, customSegments]
   );
   const segName = segments.find((s) => s.key === segmentKey)?.name || segmentKey;
+  // Newsletter recipient count: the chosen language's bucket, or the total for "all".
+  const newsletterCount = lang ? (newsletter.byLanguage[lang] || 0) : newsletter.total;
 
-  // The segment object used for auto-matching: for a custom segment pass its full
-  // object (with conditions) so the matcher can read its band/area; else just the key.
+  // The active audience's count + name, used everywhere below (count pill, Send, confirm).
+  const recipientCount = isNewsletter ? newsletterCount : segmentCount;
+  const audienceName = isNewsletter
+    ? `Website newsletter (BSV)${lang ? ` · ${lang.toUpperCase()}` : " · all languages"}`
+    : segName;
+  // Newsletter is sendable only once we have a live, non-error count with recipients.
+  const newsletterReady = isNewsletter && newsletter.loaded && !newsletter.loading && !newsletter.unavailable;
+
+  // The segment object used for auto-matching: newsletter has no segment, so pass a
+  // neutral key (matches newest public listings, exactly like a broad segment). For a
+  // custom segment pass its full object (conditions) so the matcher reads its band/area.
   const segmentObj = useMemo(
-    () => (segmentKey.startsWith("custom:") ? customSegments.find((s) => s.key === segmentKey) : null) || { key: segmentKey },
-    [segmentKey, customSegments]
+    () => {
+      if (isNewsletter) return { key: "newsletter" };
+      return (segmentKey.startsWith("custom:") ? customSegments.find((s) => s.key === segmentKey) : null) || { key: segmentKey };
+    },
+    [isNewsletter, segmentKey, customSegments]
   );
   const listingsOn = typeof autoMatchListings === "function" && typeof listingToCampaignProperty === "function";
   const pickerList = useMemo(() => {
@@ -70,9 +119,9 @@ export default function CampaignModal({
   };
   const autoMatch = () => {
     const matched = autoMatchListings(listings, segmentObj, { limit: 5, includeUnderOffer });
-    if (!matched.length) { setPickNote(`No public listings match “${segName}”. Add some manually below.`); setPicker(true); return; }
+    if (!matched.length) { setPickNote(`No public listings match “${audienceName}”. Add some manually below.`); setPicker(true); return; }
     setProperties(matched.map(listingToCampaignProperty));
-    setPickNote(`Added ${matched.length} listing${matched.length === 1 ? "" : "s"} matching “${segName}”. Remove or reorder below.`);
+    setPickNote(`Added ${matched.length} listing${matched.length === 1 ? "" : "s"} matching “${audienceName}”. Remove or reorder below.`);
   };
 
   const cleanProps = properties.filter((p) => p.title || p.photo || p.price || p.link);
@@ -93,6 +142,9 @@ export default function CampaignModal({
   });
 
   const canSend = subject.trim().length > 0;
+  // Send to the audience is blocked with no subject, while busy, with no recipients, or —
+  // for the newsletter — until we have a live, non-error count.
+  const sendDisabled = !canSend || busy || recipientCount === 0 || (isNewsletter && !newsletterReady);
 
   const doSend = async ({ test }) => {
     setBusy(true);
@@ -100,7 +152,9 @@ export default function CampaignModal({
     try {
       const res = await api.sendEmailCampaign({
         test, testEmail: test ? testEmail.trim() : undefined,
-        segmentKey, subject: subject.trim(), intro, properties: cleanProps,
+        // Audience: newsletter (BSV website list + language filter) or a lead segment.
+        ...(isNewsletter ? { audience: "newsletter", lang } : { segmentKey }),
+        subject: subject.trim(), intro, properties: cleanProps,
       });
       if (test) {
         setNote({ kind: "ok", text: res.simulated ? `Test prepared (no email key configured — logged on the server).` : `Test sent (${res.sent}).` });
@@ -130,13 +184,47 @@ export default function CampaignModal({
           {/* Compose */}
           <div style={{ flex: "1 1 50%", overflowY: "auto", padding: "20px 22px", display: "flex", flexDirection: "column", gap: 18 }}>
             <div>
-              <label style={labelStyle}>Segment</label>
-              <select value={segmentKey} onChange={(e) => setSegmentKey(e.target.value)} style={{ ...inputStyle, cursor: "pointer", ...selectChevron }}>
-                {segments.map((s) => <option key={s.key} value={s.key}>{s.name} ({s.emailable})</option>)}
-              </select>
-              <p style={{ fontSize: 12, color: muted, margin: "7px 0 0" }}>
-                <strong style={{ color: "var(--text, #111)" }}>{recipientCount}</strong> emailable recipient{recipientCount === 1 ? "" : "s"} in “{segName}”.
-              </p>
+              <label style={labelStyle}>Audience</label>
+              {/* Source switch: lead segments vs the BSV website newsletter list. */}
+              <div style={{ display: "flex", gap: 6, background: "var(--surface-inset, #F2EFE9)", padding: 4, borderRadius: 10, marginBottom: 10 }}>
+                {[["segment", "Lead segment"], ["newsletter", "Website newsletter (BSV)"]].map(([key, label]) => (
+                  <button key={key} onClick={() => setAudience(key)} style={{
+                    flex: 1, border: "none", cursor: "pointer", borderRadius: 7, padding: "7px 10px", fontSize: 12, fontWeight: 600,
+                    background: audience === key ? "var(--surface-2, #fff)" : "transparent",
+                    color: audience === key ? "var(--text, #111)" : muted,
+                    boxShadow: audience === key ? "var(--shadow-card, 0 1px 3px rgba(0,0,0,0.08))" : "none",
+                  }}>{label}</button>
+                ))}
+              </div>
+
+              {!isNewsletter ? (
+                <>
+                  <select value={segmentKey} onChange={(e) => setSegmentKey(e.target.value)} style={{ ...inputStyle, cursor: "pointer", ...selectChevron }}>
+                    {segments.map((s) => <option key={s.key} value={s.key}>{s.name} ({s.emailable})</option>)}
+                  </select>
+                  <p style={{ fontSize: 12, color: muted, margin: "7px 0 0" }}>
+                    <strong style={{ color: "var(--text, #111)" }}>{recipientCount}</strong> emailable recipient{recipientCount === 1 ? "" : "s"} in “{segName}”.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <select value={lang} onChange={(e) => setLang(e.target.value)} style={{ ...inputStyle, cursor: "pointer", ...selectChevron }}>
+                    {LANG_OPTIONS.map(([val, label]) => <option key={val || "all"} value={val}>{label}</option>)}
+                  </select>
+                  <div style={{ fontSize: 12, color: muted, margin: "7px 0 0" }}>
+                    {newsletter.loading ? (
+                      <span>Checking the newsletter list…</span>
+                    ) : newsletter.unavailable ? (
+                      <span style={{ color: "var(--danger, #B91C1C)" }}>
+                        {newsletterErrorMessage(newsletter.reason)}{" "}
+                        <button onClick={retryNewsletter} style={{ border: "none", background: "transparent", color: "var(--accent, #8A6D2F)", cursor: "pointer", fontSize: 12, fontWeight: 600, padding: 0 }}>Retry</button>
+                      </span>
+                    ) : (
+                      <span><strong style={{ color: "var(--text, #111)" }}>{recipientCount}</strong> subscriber{recipientCount === 1 ? "" : "s"} {lang ? `in ${lang.toUpperCase()}` : "across all languages"}. Each keeps their website unsubscribe link.</span>
+                    )}
+                  </div>
+                </>
+              )}
             </div>
 
             <div>
@@ -153,7 +241,7 @@ export default function CampaignModal({
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6, gap: 8, flexWrap: "wrap" }}>
                 <label style={{ ...labelStyle, margin: 0 }}>Properties ({cleanProps.length})</label>
                 <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
-                  {listingsOn && <button onClick={autoMatch} style={{ border: "none", background: "transparent", color: "var(--accent, #8A6D2F)", cursor: "pointer", fontSize: 12, fontWeight: 600, padding: 0 }}>Auto-match for segment</button>}
+                  {listingsOn && <button onClick={autoMatch} style={{ border: "none", background: "transparent", color: "var(--accent, #8A6D2F)", cursor: "pointer", fontSize: 12, fontWeight: 600, padding: 0 }}>{isNewsletter ? "Auto-match listings" : "Auto-match for segment"}</button>}
                   {listingsOn && (
                     <label title="Let auto-match also pick public listings that are under offer" style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 11.5, fontWeight: 600, color: "var(--text-muted, #6B6B6B)", cursor: "pointer", userSelect: "none" }}>
                       <input type="checkbox" checked={includeUnderOffer} onChange={(e) => setIncludeUnderOffer(e.target.checked)} style={{ cursor: "pointer", accentColor: "var(--accent, #8A6D2F)", margin: 0 }} />
@@ -245,7 +333,7 @@ export default function CampaignModal({
               <input value={testEmail} onChange={(e) => setTestEmail(e.target.value)} placeholder="you@example.com" style={{ ...inputStyle, width: 190 }} />
               <button onClick={() => doSend({ test: true })} disabled={!canSend || busy} style={btn(false, !canSend || busy)}>Send test</button>
             </div>
-            <button onClick={() => setConfirm(true)} disabled={!canSend || busy || recipientCount === 0} style={btn(true, !canSend || busy || recipientCount === 0)}>
+            <button onClick={() => setConfirm(true)} disabled={sendDisabled} style={btn(true, sendDisabled)}>
               Send to {recipientCount} recipient{recipientCount === 1 ? "" : "s"}
             </button>
           </div>
@@ -258,7 +346,7 @@ export default function CampaignModal({
               <div style={{ padding: 24 }}>
                 <h3 style={{ fontSize: 16, fontWeight: 700, color: "var(--text, #111)", margin: "0 0 8px" }}>Send this campaign?</h3>
                 <p style={{ fontSize: 13.5, color: muted, lineHeight: 1.6, margin: "0 0 18px" }}>
-                  “{subject.trim() || "(no subject)"}” will be emailed to <strong style={{ color: "var(--text, #111)" }}>{recipientCount}</strong> emailable recipient{recipientCount === 1 ? "" : "s"} in “{segName}”. Each email includes an unsubscribe link. This can't be undone.
+                  “{subject.trim() || "(no subject)"}” will be emailed to <strong style={{ color: "var(--text, #111)" }}>{recipientCount}</strong> recipient{recipientCount === 1 ? "" : "s"} in “{audienceName}”. Each email includes an unsubscribe link. This can't be undone.
                 </p>
                 <div style={{ display: "flex", gap: 10, justifyContent: "flex-end" }}>
                   <button onClick={() => setConfirm(false)} disabled={busy} style={btn(false, busy)}>Cancel</button>

@@ -215,6 +215,28 @@ export async function getEmailSuppressionRows() {
   }
 }
 
+// GET newsletter audience → { total, byLanguage:{en,pt,fr,de}, unavailable?, reason? }.
+// The BSV website subscriber list (count-only — no emails or tokens ever reach the
+// client). Fetched live by the backend on every call; nothing is cached here. Any
+// failure → a soft `unavailable` + reason so the composer can show it and block Send.
+const NEWSLETTER_AUDIENCE_URL = "/api/brandon-store?resource=newsletter-subscribers";
+export async function getNewsletterAudience() {
+  try {
+    const res = await apiFetch(NEWSLETTER_AUDIENCE_URL);
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data) return { total: 0, byLanguage: { en: 0, pt: 0, fr: 0, de: 0 }, unavailable: true, reason: "error" };
+    const bl = data.byLanguage || {};
+    return {
+      total: Number(data.total) || 0,
+      byLanguage: { en: Number(bl.en) || 0, pt: Number(bl.pt) || 0, fr: Number(bl.fr) || 0, de: Number(bl.de) || 0 },
+      unavailable: !!data.unavailable,
+      reason: data.reason || null,
+    };
+  } catch {
+    return { total: 0, byLanguage: { en: 0, pt: 0, fr: 0, de: 0 }, unavailable: true, reason: "error" };
+  }
+}
+
 // POST send → { ok, sent, failed, simulated?, setupNeeded? }. Throws on a clean
 // backend error (message surfaced in the UI).
 export async function sendEmailCampaign(payload) {
