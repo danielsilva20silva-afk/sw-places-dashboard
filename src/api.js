@@ -284,6 +284,76 @@ export async function deleteEmailSegment(id) {
   return data;
 }
 
+// ── email automations (visual flow builder + engine, brandon-only) ──
+// Served by api/brandon-store.js (?resource=automations | automation-approvals). The
+// engine itself runs from an external scheduler (automations-tick) — no client call.
+const AUTOMATIONS_URL = "/api/brandon-store?resource=automations";
+const AUTOMATION_APPROVALS_URL = "/api/brandon-store?resource=automation-approvals";
+
+// GET → { automations:[...], setupNeeded:bool }. Any failure → empty + a soft
+// `unavailable` flag so the Automations view renders a notice without breaking.
+export async function getAutomations() {
+  try {
+    const res = await apiFetch(AUTOMATIONS_URL);
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data) return { automations: [], setupNeeded: false, unavailable: true };
+    return { automations: Array.isArray(data.automations) ? data.automations : [], setupNeeded: !!data.setupNeeded };
+  } catch {
+    return { automations: [], setupNeeded: false, unavailable: true };
+  }
+}
+
+// POST create → the saved row. Throws on a clean backend error (surfaced in the UI).
+export async function createAutomation(payload) {
+  const res = await apiFetch(AUTOMATIONS_URL, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+// PATCH update by id (name / emoji / status / approve_before_send / definition).
+export async function updateAutomation(id, fields) {
+  const res = await apiFetch(`${AUTOMATIONS_URL}&id=${encodeURIComponent(id)}`, {
+    method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, ...fields }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+// DELETE one by id (cancels its enrollments server-side via cascade). Throws on error.
+export async function deleteAutomation(id) {
+  const res = await apiFetch(`${AUTOMATIONS_URL}&id=${encodeURIComponent(id)}`, { method: "DELETE" });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+// GET pending approvals → array of rows [{ id, automation_id, lead_id, email, subject, … }].
+// [] on any failure so the Automations view still renders.
+export async function getAutomationApprovals() {
+  try {
+    const res = await apiFetch(AUTOMATION_APPROVALS_URL);
+    const data = await res.json().catch(() => []);
+    return res.ok && Array.isArray(data) ? data : [];
+  } catch {
+    return [];
+  }
+}
+
+// POST { id, action:"approve"|"reject" } → { ok, held?, message? }. Approve sends the
+// email now (rails re-checked server-side); reject skips it. Throws on a hard error.
+export async function resolveAutomationApproval(id, action) {
+  const res = await apiFetch(AUTOMATION_APPROVALS_URL, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, action }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
 // ── properties (live BSV listings from the external Neon DB) ──
 // GET → { properties:[...], unavailable?:bool }. Any failure → empty + `unavailable`
 // so the Properties tab + campaign picker show a soft notice instead of breaking.

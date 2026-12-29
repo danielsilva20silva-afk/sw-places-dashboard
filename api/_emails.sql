@@ -71,3 +71,81 @@ create table if not exists brandon_content_notes (
 );
 create index if not exists brandon_content_notes_status_idx on brandon_content_notes(status);
 create index if not exists brandon_content_notes_created_idx on brandon_content_notes(created_at desc);
+
+-- ════════════════════════════════════════════════════════════════════════════
+-- Email AUTOMATIONS — visual, Klaviyo-style flow builder + engine (Emails tab).
+-- Backs api/brandon-store.js (?resource=automations | automation-approvals |
+-- automations-tick). All flow logic is the pure api/_adapters/automations.js. Until
+-- these tables exist the Automations view still renders; creating/running degrades
+-- gracefully with a clear setup notice.
+-- ════════════════════════════════════════════════════════════════════════════
+
+-- One automation = a trigger + a flow of blocks (wait / condition / email / action),
+-- stored as `definition` jsonb. status: draft | active | paused. approve_before_send
+-- DEFAULT true — emails queue as pending approvals until Brandon approves.
+create table if not exists brandon_email_automations (
+  id                  uuid primary key default gen_random_uuid(),
+  name                text not null,
+  emoji               text default '🔁',
+  status              text not null default 'draft',        -- draft | active | paused
+  approve_before_send boolean not null default true,
+  definition          jsonb not null default '{}'::jsonb,   -- { trigger, steps[] }
+  enrolled_count      integer not null default 0,
+  sent_count          integer not null default 0,
+  created_at          timestamptz not null default now(),
+  updated_at          timestamptz not null default now()
+);
+
+-- One lead's run through one automation. `cursor` is the serializable path into the
+-- flow tree (api/_adapters/automations.js); `next_due_at` is when the engine should
+-- next advance it. status: active | waiting_approval | done | cancelled.
+create table if not exists brandon_automation_enrollments (
+  id            uuid primary key default gen_random_uuid(),
+  automation_id uuid references brandon_email_automations(id) on delete cascade,
+  lead_id       text not null,
+  status        text not null default 'active',
+  cursor        jsonb,
+  next_due_at   timestamptz,
+  history       jsonb not null default '[]'::jsonb,
+  created_at    timestamptz not null default now(),
+  updated_at    timestamptz not null default now()
+);
+-- Hard backstop for "one active enrollment per automation+lead" (the engine also
+-- guards this): a partial unique index over the live states only.
+create unique index if not exists brandon_automation_enrollments_active_uq
+  on brandon_automation_enrollments(automation_id, lead_id)
+  where status in ('active', 'waiting_approval');
+create index if not exists brandon_automation_enrollments_due_idx
+  on brandon_automation_enrollments(next_due_at) where status = 'active';
+
+-- Pending-approval queue (shown in the Automations view when approve_before_send is
+-- on). One row per email the engine wants to send; Approve sends it, Reject skips it.
+create table if not exists brandon_automation_approvals (
+  id            uuid primary key default gen_random_uuid(),
+  automation_id uuid references brandon_email_automations(id) on delete cascade,
+  enrollment_id uuid references brandon_automation_enrollments(id) on delete cascade,
+  lead_id       text not null,
+  email         text,
+  subject       text,
+  intro         text,
+  properties    jsonb not null default '[]'::jsonb,
+  status        text not null default 'pending',            -- pending | approved | rejected
+  created_at    timestamptz not null default now(),
+  resolved_at   timestamptz
+);
+create index if not exists brandon_automation_approvals_pending_idx
+  on brandon_automation_approvals(status, created_at);
+
+-- Automation-send log — the source of truth for the GLOBAL "max 1 automation email
+-- per lead per 7 days" rail (queried by lead_id, recent first).
+create table if not exists brandon_automation_sends (
+  id            uuid primary key default gen_random_uuid(),
+  automation_id uuid references brandon_email_automations(id) on delete set null,
+  enrollment_id uuid references brandon_automation_enrollments(id) on delete set null,
+  lead_id       text not null,
+  email         text,
+  subject       text,
+  sent_at       timestamptz not null default now()
+);
+create index if not exists brandon_automation_sends_lead_idx
+  on brandon_automation_sends(lead_id, sent_at desc);

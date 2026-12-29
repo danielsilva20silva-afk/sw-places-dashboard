@@ -6,6 +6,7 @@ import { autoMatchListings, listingToCampaignProperty } from "../../api/_adapter
 import { renderCampaignEmail } from "../../api/_adapters/emailTemplate";
 import CampaignModal from "../components/CampaignModal";
 import SegmentModal from "../components/SegmentModal";
+import AutomationsView from "../components/AutomationsView";
 
 // Brandon-only "Emails" page (Phase 1): audience segments computed from leads, and
 // manual broadcast campaigns sent via Resend with mandatory unsubscribe. Glass style,
@@ -191,7 +192,7 @@ export default function EmailsTab({ leads = [], suppressedIds }) {
         </div>
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", justifyContent: "flex-end" }}>
           <div style={{ display: "flex", gap: 6, background: "var(--surface-inset, #F2EFE9)", padding: 4, borderRadius: 12 }}>
-            {[["overview", "Overview"], ["segments", "Segments"], ["campaigns", "Campaigns"]].map(([key, label]) => (
+            {[["overview", "Overview"], ["segments", "Segments"], ["campaigns", "Campaigns"], ["automations", "Automations"]].map(([key, label]) => (
               <button key={key} onClick={() => setView(key)} style={{
                 border: "none", cursor: "pointer", borderRadius: 9, padding: "7px 15px", fontSize: 13, fontWeight: 600,
                 background: view === key ? "var(--surface-2, #fff)" : "transparent",
@@ -203,7 +204,8 @@ export default function EmailsTab({ leads = [], suppressedIds }) {
           {/* ONE contextual primary action in a fixed-width slot (minWidth), so switching
               views never shifts the toggle. Overview + Campaigns → new campaign; Segments →
               new segment (a campaign can still be started from each segment card). */}
-          {view === "segments" ? (
+          {/* Automations has its own "+ New automation" action (in its list header). */}
+          {view === "automations" ? null : view === "segments" ? (
             <button onClick={() => setSegModal({ initial: null })} style={{ border: "none", background: GOLD, color: "#1a1505", cursor: "pointer", borderRadius: 10, padding: "8px 15px", fontSize: 13, fontWeight: 700, minWidth: 150, textAlign: "center" }}>+ New segment</button>
           ) : (
             <button onClick={() => openModal(null)} style={{ border: "none", background: GOLD, color: "#1a1505", cursor: "pointer", borderRadius: 10, padding: "8px 15px", fontSize: 13, fontWeight: 700, minWidth: 150, textAlign: "center" }}>+ New campaign</button>
@@ -359,6 +361,15 @@ export default function EmailsTab({ leads = [], suppressedIds }) {
             </div>
           )}
         </div>
+      )}
+
+      {view === "automations" && (
+        <AutomationsView
+          segments={allSegments}
+          listings={listings}
+          autoMatchListings={autoMatchListings}
+          listingToCampaignProperty={listingToCampaignProperty}
+        />
       )}
 
       {modal && (

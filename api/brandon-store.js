@@ -3,7 +3,11 @@ import { getContext } from "./_adapters/supabase.js";
 import { getSheetsContext } from "./_adapters/googleAuth.js";
 import dataAdapter from "./_adapters/index.js";
 import { assembleAdsInsights, metaDatePreset } from "./_adapters/adsInsights.js";
-import { recipientsForSegment, findSegment, makeCustomSegment } from "./_adapters/emailSegments.js";
+import { recipientsForSegment, findSegment, makeCustomSegment, isEmailable } from "./_adapters/emailSegments.js";
+import {
+  firstPath, runEnrollment, resolveApproval, leadsToEnroll,
+  sanitizeDefinition, sanitizeTrigger, DEFAULT_SEND_CAP,
+} from "./_adapters/automations.js";
 import { normalizeListings, classifyListing, parseOgImage, extractPublishedSlugs, matchPublishedSlug, SITE_BASE } from "./_adapters/listings.js";
 import { neon } from "@neondatabase/serverless";
 import { renderCampaignEmail } from "./_adapters/emailTemplate.js";
@@ -1563,6 +1567,365 @@ async function handleEmailSend(req, res, supabase) {
   return res.status(200).json({ ok: true, simulated, sent: sent.length, failed: failed.length, recipientCount: recipients.length, campaignId });
 }
 
+// ═══════════════════════════ EMAIL AUTOMATIONS ═══════════════════════════
+// A visual, Klaviyo-style flow builder + engine. CRUD + the approvals queue are
+// session-gated like every other write; the engine runs from an EXTERNAL scheduler
+// hitting ?resource=automations-tick with x-tick-secret (NOT a dashboard session),
+// every ~15 min. All flow logic is the pure api/_adapters/automations.js (unit-tested
+// with injected clock/data); this file only does the I/O (Supabase + Resend) around it.
+// Tables: brandon_email_automations, brandon_automation_enrollments,
+// brandon_automation_approvals, brandon_automation_sends (SQL in api/_emails.sql).
+const AUTOMATIONS_TABLE = "brandon_email_automations";
+const ENROLLMENTS_TABLE = "brandon_automation_enrollments";
+const APPROVALS_TABLE = "brandon_automation_approvals";
+const AUTOMATION_SENDS_TABLE = "brandon_automation_sends";
+const AUTOMATION_COLS = "id, name, emoji, status, approve_before_send, definition, enrolled_count, sent_count, created_at, updated_at";
+const APPROVAL_COLS = "id, automation_id, enrollment_id, lead_id, email, subject, intro, properties, status, created_at";
+// Bound the per-tick work so repeated/overlapping ticks stay safe on Hobby timeouts.
+const TICK_ENROLL_CAP = 200;   // max new enrollments created per automation per tick
+const TICK_ADVANCE_CAP = 300;  // max enrollments advanced per automation per tick
+
+// Tick auth: the request must carry x-tick-secret === AUTOMATIONS_TICK_SECRET. Fails
+// closed — an unset/empty secret authorizes nobody (mirrors isPullAuthorized).
+export function isTickAuthorized(req, secret) {
+  const want = s(secret).trim();
+  if (!want) return false;
+  const got = s(req?.headers?.["x-tick-secret"]).trim();
+  return got.length > 0 && got === want;
+}
+
+const AUTOMATION_WRITE_STATUSES = new Set(["draft", "active", "paused"]);
+
+// ── automations CRUD ──
+// GET → { automations, setupNeeded }. POST create / PATCH update / DELETE one. The
+// `definition` is always run through sanitizeDefinition so the engine only sees
+// well-formed, bounded flows.
+async function handleAutomations(req, res, supabase) {
+  if (req.method === "GET") {
+    const { data, error } = await supabase.from(AUTOMATIONS_TABLE).select(AUTOMATION_COLS).order("created_at", { ascending: true });
+    if (error) {
+      if (isMissingTable(error)) return res.status(200).json({ automations: [], setupNeeded: true });
+      throw new Error(error.message);
+    }
+    return res.status(200).json({ automations: data || [], setupNeeded: false });
+  }
+
+  if (req.method === "POST") {
+    const b = req.body ?? {};
+    const name = s(b.name).trim();
+    if (!name) return res.status(400).json({ error: "Automation name is required." });
+    const row = {
+      name,
+      emoji: s(b.emoji).trim().slice(0, 8) || "🔁",
+      status: AUTOMATION_WRITE_STATUSES.has(s(b.status)) ? s(b.status) : "draft",
+      approve_before_send: b.approve_before_send === undefined ? true : !!b.approve_before_send,
+      definition: sanitizeDefinition(b.definition),
+    };
+    const ins = await supabase.from(AUTOMATIONS_TABLE).insert(row).select(AUTOMATION_COLS).maybeSingle();
+    if (ins.error) {
+      if (isMissingTable(ins.error)) return res.status(503).json({ error: "The automation tables aren't set up yet. Run the setup SQL (api/_emails.sql), then try again.", setupNeeded: true });
+      throw new Error(ins.error.message);
+    }
+    return res.status(200).json(ins.data || row);
+  }
+
+  if (req.method === "PATCH") {
+    const b = req.body ?? {};
+    const id = s(req.query?.id || b.id).trim();
+    if (!id) return res.status(400).json({ error: "Missing automation id." });
+    const patch = { updated_at: new Date().toISOString() };
+    if (b.name !== undefined) { const nm = s(b.name).trim(); if (!nm) return res.status(400).json({ error: "Name can't be empty." }); patch.name = nm; }
+    if (b.emoji !== undefined) patch.emoji = s(b.emoji).trim().slice(0, 8) || "🔁";
+    if (b.status !== undefined) { if (!AUTOMATION_WRITE_STATUSES.has(s(b.status))) return res.status(400).json({ error: "Invalid status." }); patch.status = s(b.status); }
+    if (b.approve_before_send !== undefined) patch.approve_before_send = !!b.approve_before_send;
+    if (b.definition !== undefined) patch.definition = sanitizeDefinition(b.definition);
+    const upd = await supabase.from(AUTOMATIONS_TABLE).update(patch).eq("id", id).select(AUTOMATION_COLS).maybeSingle();
+    if (upd.error) {
+      if (isMissingTable(upd.error)) return res.status(503).json({ error: "The automation tables aren't set up yet.", setupNeeded: true });
+      throw new Error(upd.error.message);
+    }
+    if (!upd.data) return res.status(404).json({ error: "Automation not found." });
+    return res.status(200).json(upd.data);
+  }
+
+  if (req.method === "DELETE") {
+    const id = s(req.query?.id || (req.body ?? {}).id).trim();
+    if (!id) return res.status(400).json({ error: "Missing automation id." });
+    // Enrollments + pending approvals cascade (FK on delete cascade) — deleting an
+    // automation cancels its enrollments, as the spec requires.
+    const { error } = await supabase.from(AUTOMATIONS_TABLE).delete().eq("id", id);
+    if (error && !isMissingTable(error)) throw new Error(error.message);
+    return res.status(200).json({ ok: true });
+  }
+
+  res.setHeader("Allow", "GET, POST, PATCH, DELETE");
+  return res.status(405).json({ error: "Method not allowed" });
+}
+
+// ── approvals queue ──
+// GET → pending approvals (newest first). POST { id, action:"approve"|"reject" }:
+// approve → send the email now (rails re-checked) + advance the enrollment; reject →
+// skip the email + advance. Session-gated (a human action).
+async function handleAutomationApprovals(req, res, supabase) {
+  if (req.method === "GET") {
+    const { data, error } = await supabase.from(APPROVALS_TABLE).select(APPROVAL_COLS).eq("status", "pending").order("created_at", { ascending: true }).limit(200);
+    if (error) {
+      if (isMissingTable(error)) return res.status(200).json([]);
+      throw new Error(error.message);
+    }
+    return res.status(200).json(data || []);
+  }
+
+  if (req.method === "POST") {
+    const b = req.body ?? {};
+    const id = s(b.id).trim();
+    const action = s(b.action).trim();
+    if (!id || (action !== "approve" && action !== "reject")) return res.status(400).json({ error: "Need an approval id and action (approve|reject)." });
+
+    const appr = await supabase.from(APPROVALS_TABLE).select(APPROVAL_COLS).eq("id", id).maybeSingle();
+    if (appr.error) { if (isMissingTable(appr.error)) return res.status(503).json({ error: "The automation tables aren't set up yet.", setupNeeded: true }); throw new Error(appr.error.message); }
+    const row = appr.data;
+    if (!row) return res.status(404).json({ error: "Approval not found." });
+    if (row.status !== "pending") return res.status(200).json({ ok: true, alreadyResolved: true });
+
+    // Load the enrollment + its automation so we can advance the flow after.
+    const [enrRes, autoRes] = await Promise.all([
+      supabase.from(ENROLLMENTS_TABLE).select("id, automation_id, lead_id, status, cursor, next_due_at").eq("id", row.enrollment_id).maybeSingle(),
+      supabase.from(AUTOMATIONS_TABLE).select(AUTOMATION_COLS).eq("id", row.automation_id).maybeSingle(),
+    ]);
+    const enrollment = enrRes.data;
+    const automation = autoRes.data;
+
+    if (action === "approve") {
+      // Re-check rails at approval time: resolve the lead, confirm emailable + the
+      // global 7-day rule. If held, leave the approval pending so Brandon can approve
+      // later; never send in violation of a rail.
+      const leads = await fetchCompositeLeads().catch(() => []);
+      const lead = leads.find((l) => String(l.id) === String(row.lead_id)) || null;
+      const [suppRes, recent] = await Promise.all([
+        supabase.from(SUPPRESSION_TABLE).select("lead_id"),
+        supabase.from(AUTOMATION_SENDS_TABLE).select("sent_at").eq("lead_id", row.lead_id).gte("sent_at", new Date(Date.now() - 7 * 86400000).toISOString()).limit(1),
+      ]);
+      const suppressed = new Set((suppRes.data || []).map((r) => String(r.lead_id)));
+      if (!lead || !isEmailable(lead, suppressed)) return res.status(200).json({ ok: false, held: true, message: "This lead can no longer be emailed (unsubscribed, no valid email, or now class A). Nothing was sent." });
+      if (!suppRes.error && Array.isArray(recent.data) && recent.data.length) return res.status(200).json({ ok: false, held: true, message: "This lead got an automation email in the last 7 days — held to respect the one-per-7-days limit. Try again later." });
+
+      const origin = reqOrigin(req) || dashboardOrigin();
+      const sendRes = await sendAutomationEmail(supabase, {
+        automationId: row.automation_id, enrollmentId: row.enrollment_id, lead,
+        subject: row.subject, intro: row.intro, properties: Array.isArray(row.properties) ? row.properties : [],
+        origin,
+      });
+      if (!sendRes.ok) return res.status(200).json({ ok: false, held: true, message: "Couldn't send the email just now. The approval is still pending — try again shortly." });
+      // bump the automation's sent counter (best-effort)
+      await bumpSentCount(supabase, row.automation_id, 1);
+    }
+
+    // Mark the approval resolved and advance the enrollment past the email node.
+    await supabase.from(APPROVALS_TABLE).update({ status: action === "approve" ? "approved" : "rejected", resolved_at: new Date().toISOString() }).eq("id", id);
+    if (enrollment && automation) {
+      const next = resolveApproval(automation, enrollment, { now: Date.now() });
+      await supabase.from(ENROLLMENTS_TABLE).update({
+        status: next.status, cursor: next.cursor, next_due_at: next.next_due_at ? new Date(next.next_due_at).toISOString() : null,
+        updated_at: new Date().toISOString(),
+      }).eq("id", enrollment.id);
+    }
+    return res.status(200).json({ ok: true });
+  }
+
+  res.setHeader("Allow", "GET, POST");
+  return res.status(405).json({ error: "Method not allowed" });
+}
+
+// Send ONE automation email through the same pipeline as campaigns (Resend, Brandon
+// sender, HMAC unsubscribe footer + List-Unsubscribe). Records a row in
+// brandon_automation_sends on success (the source of truth for the 7-day rail). No
+// RESEND_API_KEY → simulate (log) + still record, so the flow is testable locally.
+async function sendAutomationEmail(supabase, { automationId, enrollmentId, lead, subject, intro, properties, origin }) {
+  try {
+    const from = process.env.NEWSLETTER_FROM || process.env.NOTIFY_FROM_EMAIL || "Brandon van Riet <onboarding@resend.dev>";
+    const apiKey = process.env.RESEND_API_KEY;
+    const unsubscribeUrl = unsubUrl(origin, lead.id);
+    const { html, text } = renderCampaignEmail({ subject, intro, properties, unsubscribeUrl });
+    if (apiKey) {
+      const resp = await fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ from, to: [lead.email], subject, html, text, headers: { "List-Unsubscribe": `<${unsubscribeUrl}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" } }),
+      });
+      if (!resp.ok) { console.error(`[automations] Resend HTTP ${resp.status}: ${await resp.text().catch(() => "")}`); return { ok: false }; }
+    } else {
+      console.log(`[automations] SIMULATED send (no RESEND_API_KEY): to ${lead.email}, subject "${subject}"`);
+    }
+    await supabase.from(AUTOMATION_SENDS_TABLE).insert({ automation_id: automationId, enrollment_id: enrollmentId, lead_id: String(lead.id), email: lead.email, subject }).then(
+      (r) => { if (r.error && !isMissingTable(r.error)) console.error("[automations] record send:", r.error.message); },
+      () => {}
+    );
+    return { ok: true, simulated: !apiKey };
+  } catch (e) {
+    console.error("[automations] sendAutomationEmail:", e?.message);
+    return { ok: false };
+  }
+}
+
+async function bumpSentCount(supabase, automationId, by) {
+  try {
+    const { data } = await supabase.from(AUTOMATIONS_TABLE).select("sent_count").eq("id", automationId).maybeSingle();
+    await supabase.from(AUTOMATIONS_TABLE).update({ sent_count: (Number(data?.sent_count) || 0) + by }).eq("id", automationId);
+  } catch { /* best-effort counter */ }
+}
+
+// Apply a non-email action node. Supabase-lead-aware (Meta-sheet "l:" leads have no
+// writable row here, so status/tag are skipped for them). Best-effort; never throws.
+async function applyAutomationAction(supabase, lead, node) {
+  const type = s(node?.actionType);
+  const value = s(node?.value).trim();
+  try {
+    if (type === "task") {
+      await supabase.from(ACTIONS_TABLE).insert({
+        lead_id: String(lead.id), title: value || "Follow up (automation)", due_at: new Date().toISOString(), done: false,
+      });
+    } else if (type === "status") {
+      if (value && !String(lead.id).startsWith("l:")) await supabase.from(LEADS_TABLE).update({ status: value }).eq("id", lead.id);
+    } else if (type === "tag") {
+      await appendLeadNote(supabase, lead, `[automation] Tag: ${value || "—"}`);
+    }
+  } catch (e) {
+    console.error("[automations] applyAutomationAction:", e?.message);
+  }
+}
+
+// ── the engine tick (external scheduler, x-tick-secret) ──
+// Idempotent + bounded: enrol new trigger matches, advance due enrollments, send (or
+// queue for approval) due emails up to a global per-run cap. Repeated/overlapping
+// calls are safe — leftover work is simply picked up next run.
+async function handleAutomationsTick(req, res, supabase) {
+  if (!isTickAuthorized(req, process.env.AUTOMATIONS_TICK_SECRET)) {
+    return res.status(401).json({ error: "Not authorized." });
+  }
+  if (req.method !== "POST") { res.setHeader("Allow", "POST"); return res.status(405).json({ error: "Method not allowed" }); }
+
+  const summary = { automations: 0, enrolled: 0, advanced: 0, sent: 0, queued: 0, errors: [] };
+  const now = Date.now();
+  const nowIso = new Date(now).toISOString();
+
+  // Active automations only (paused/draft never run). Missing table → soft setup note.
+  const autoRes = await supabase.from(AUTOMATIONS_TABLE).select(AUTOMATION_COLS).eq("status", "active");
+  if (autoRes.error) {
+    if (isMissingTable(autoRes.error)) return res.status(200).json({ ok: false, reason: "setup", ...summary });
+    throw new Error(autoRes.error.message);
+  }
+  const automations = autoRes.data || [];
+  if (!automations.length) return res.status(200).json({ ok: true, ...summary });
+
+  // The shared world, loaded once: leads, suppression, custom segments, and each
+  // lead's most recent automation send (last 7 days) for the global rail.
+  const [leads, suppRes, customSegs, recentSends] = await Promise.all([
+    fetchCompositeLeads(),
+    supabase.from(SUPPRESSION_TABLE).select("lead_id"),
+    loadCustomSegments(supabase).catch(() => []),
+    supabase.from(AUTOMATION_SENDS_TABLE).select("lead_id, sent_at").gte("sent_at", new Date(now - 7 * 86400000).toISOString()),
+  ]);
+  const suppressed = new Set((suppRes.data || []).map((r) => String(r.lead_id)));
+  const byId = new Map((leads || []).map((l) => [String(l.id), l]));
+  const lastEmailAt = new Map(); // lead_id → ms of most recent automation send in the window
+  for (const r of recentSends.data || []) {
+    const t = Date.parse(r.sent_at);
+    if (Number.isFinite(t)) { const k = String(r.lead_id); if (!lastEmailAt.has(k) || t > lastEmailAt.get(k)) lastEmailAt.set(k, t); }
+  }
+  const origin = reqOrigin(req) || dashboardOrigin();
+
+  let budget = DEFAULT_SEND_CAP;
+
+  for (const automation of automations) {
+    summary.automations++;
+    try {
+      // Every enrollment of this automation (for the active set, ever-enrolled set, and
+      // last-completed cadence map).
+      const enrRes = await supabase.from(ENROLLMENTS_TABLE).select("id, lead_id, status, cursor, next_due_at, updated_at").eq("automation_id", automation.id);
+      if (enrRes.error) { if (isMissingTable(enrRes.error)) return res.status(200).json({ ok: false, reason: "setup", ...summary }); throw new Error(enrRes.error.message); }
+      const enrollments = enrRes.data || [];
+      const activeLeadIds = new Set(enrollments.filter((e) => e.status === "active" || e.status === "waiting_approval").map((e) => String(e.lead_id)));
+      const everEnrolledLeadIds = new Set(enrollments.map((e) => String(e.lead_id)));
+      const lastCompletedAtByLead = new Map();
+      for (const e of enrollments) {
+        if (e.status !== "done") continue;
+        const t = Date.parse(e.updated_at); const k = String(e.lead_id);
+        if (Number.isFinite(t) && (!lastCompletedAtByLead.has(k) || t > lastCompletedAtByLead.get(k))) lastCompletedAtByLead.set(k, t);
+      }
+
+      // 1) Enrol new trigger matches (bounded).
+      const toEnroll = leadsToEnroll(automation, leads, { now, suppressed, activeLeadIds, everEnrolledLeadIds, lastCompletedAtByLead, customSegments: customSegs }).slice(0, TICK_ENROLL_CAP);
+      const startCursor = firstPath((automation.definition || {}).steps || []);
+      if (toEnroll.length) {
+        const rows = toEnroll.map((leadId) => ({ automation_id: automation.id, lead_id: leadId, status: "active", cursor: startCursor, next_due_at: nowIso }));
+        const ins = await supabase.from(ENROLLMENTS_TABLE).insert(rows).select("id, lead_id, status, cursor, next_due_at");
+        if (ins.error) {
+          // A unique-index race (lead already enrolled) is fine — ignore; anything else is logged.
+          if (!/duplicate key|unique/i.test(ins.error.message || "")) summary.errors.push(`enrol ${automation.id}: ${ins.error.message}`);
+        } else {
+          summary.enrolled += (ins.data || []).length;
+          for (const e of ins.data || []) { enrollments.push({ ...e, updated_at: nowIso }); activeLeadIds.add(String(e.lead_id)); }
+        }
+      }
+
+      // 2) Advance every active, due enrollment (bounded).
+      const due = enrollments.filter((e) => e.status === "active" && e.next_due_at && Date.parse(e.next_due_at) <= now).slice(0, TICK_ADVANCE_CAP);
+      let autoSent = 0;
+      for (const enrollment of due) {
+        const lead = byId.get(String(enrollment.lead_id)) || null;
+        if (!lead) {
+          // The lead is gone (deleted/merged away) — cancel the enrollment so it stops.
+          await supabase.from(ENROLLMENTS_TABLE).update({ status: "cancelled", next_due_at: null, updated_at: nowIso }).eq("id", enrollment.id);
+          continue;
+        }
+        const canEmail = isEmailable(lead, suppressed);
+        const result = runEnrollment(automation, enrollment, {
+          now, lead, canEmail, lastEmailAt: lastEmailAt.has(String(lead.id)) ? lastEmailAt.get(String(lead.id)) : null,
+          sendBudget: budget, approveBeforeSend: !!automation.approve_before_send,
+        });
+
+        // Perform the effects (sends count against the global budget).
+        for (const eff of result.effects) {
+          if (eff.type === "send") {
+            const sr = await sendAutomationEmail(supabase, { automationId: automation.id, enrollmentId: enrollment.id, lead, subject: eff.node.subject, intro: eff.node.intro, properties: eff.node.properties, origin });
+            if (sr.ok) { budget--; autoSent++; summary.sent++; lastEmailAt.set(String(lead.id), now); }
+          } else if (eff.type === "approval") {
+            const ins = await supabase.from(APPROVALS_TABLE).insert({
+              automation_id: automation.id, enrollment_id: enrollment.id, lead_id: String(lead.id), email: lead.email,
+              subject: eff.node.subject, intro: eff.node.intro, properties: eff.node.properties || [], status: "pending",
+            });
+            if (!ins.error) summary.queued++;
+          } else if (eff.type === "action") {
+            await applyAutomationAction(supabase, lead, eff.node);
+          }
+        }
+
+        await supabase.from(ENROLLMENTS_TABLE).update({
+          status: result.enrollment.status, cursor: result.enrollment.cursor,
+          next_due_at: result.enrollment.next_due_at ? new Date(result.enrollment.next_due_at).toISOString() : null,
+          updated_at: nowIso,
+        }).eq("id", enrollment.id);
+        summary.advanced++;
+        if (budget <= 0) break; // global send cap reached — leftover picked up next tick
+      }
+
+      // Keep the automation's counters roughly current (best-effort).
+      await supabase.from(AUTOMATIONS_TABLE).update({
+        enrolled_count: enrollments.filter((e) => e.status === "active" || e.status === "waiting_approval").length,
+        sent_count: (Number(automation.sent_count) || 0) + autoSent,
+      }).eq("id", automation.id);
+
+      if (budget <= 0) break;
+    } catch (e) {
+      summary.errors.push(`${automation.id}: ${s(e?.message) || "error"}`);
+    }
+  }
+
+  console.log(`automations-tick: ${summary.automations} active, ${summary.enrolled} enrolled, ${summary.advanced} advanced, ${summary.sent} sent, ${summary.queued} queued${summary.errors.length ? `, ${summary.errors.length} error(s)` : ""}`);
+  return res.status(200).json({ ok: true, ...summary });
+}
+
 // ── properties (live Blue Sky Villas listings, external READ-ONLY Neon DB) ──
 // GET → { properties:[normalized], count, cached, fetchedAt } | { properties:[],
 // unavailable:true }. The DB belongs to another system: we ONLY SELECT, never write.
@@ -1956,8 +2319,9 @@ export default async function handler(req, res) {
   if (resource === "meta-pull" && !serverConfig.adsInsights) {
     return res.status(403).json({ error: "Indisponível para este cliente." });
   }
-  // Emails feature (segments / campaigns / suppression / newsletter audience) — brandon-only.
-  if ((resource === "email-campaigns" || resource === "email-suppression" || resource === "email-send" || resource === "email-segments" || resource === "newsletter-subscribers") && !serverConfig.emailsEnabled) {
+  // Emails feature (segments / campaigns / suppression / newsletter audience /
+  // automations) — brandon-only.
+  if ((resource === "email-campaigns" || resource === "email-suppression" || resource === "email-send" || resource === "email-segments" || resource === "newsletter-subscribers" || resource === "automations" || resource === "automation-approvals" || resource === "automations-tick") && !serverConfig.emailsEnabled) {
     return res.status(403).json({ error: "Emails aren't available for this client." });
   }
   // Properties feature (live BSV listings from the external Neon DB) — brandon-only.
@@ -1969,15 +2333,16 @@ export default async function handler(req, res) {
   if ((resource === "content-calendar" || resource === "content-update" || resource === "content-notes") && !serverConfig.contentEnabled) {
     return res.status(403).json({ error: "The content calendar isn't available for this client." });
   }
-  const KNOWN = ["links", "templates", "greetings", "actions", "archive", "ads-insights", "meta-pull", "email-campaigns", "email-suppression", "email-send", "email-segments", "newsletter-subscribers", "properties", "content-calendar", "content-update", "content-notes"];
+  const KNOWN = ["links", "templates", "greetings", "actions", "archive", "ads-insights", "meta-pull", "email-campaigns", "email-suppression", "email-send", "email-segments", "newsletter-subscribers", "automations", "automation-approvals", "automations-tick", "properties", "content-calendar", "content-update", "content-notes"];
   if (!KNOWN.includes(resource)) {
-    return res.status(400).json({ error: "resource inválido (usa 'links', 'templates', 'greetings', 'actions', 'archive', 'ads-insights', 'meta-pull', 'email-campaigns', 'email-suppression', 'email-send', 'email-segments', 'newsletter-subscribers', 'properties', 'content-calendar', 'content-update', 'content-notes' ou 'unsubscribe')." });
+    return res.status(400).json({ error: "resource inválido (usa 'links', 'templates', 'greetings', 'actions', 'archive', 'ads-insights', 'meta-pull', 'email-campaigns', 'email-suppression', 'email-send', 'email-segments', 'newsletter-subscribers', 'automations', 'automation-approvals', 'automations-tick', 'properties', 'content-calendar', 'content-update', 'content-notes' ou 'unsubscribe')." });
   }
 
   // Reads and writes need a signed-in session, new resources included. Left out: meta-pull
   // and the Apps Script's templates read (each checks its own secret in its handler), and
   // ads-insights' GET (ad figures, no lead's data), which is public on purpose.
   const ownAuth = resource === "meta-pull"
+    || resource === "automations-tick" // its own x-tick-secret (checked in the handler)
     || (req.method === "GET" && resource === "templates" && req.query?.token !== undefined)
     || (req.method === "GET" && resource === "ads-insights");
   if (!ownAuth && !allowRequest(req, res)) return;
@@ -2041,6 +2406,9 @@ export default async function handler(req, res) {
     if (resource === "email-suppression") return await handleEmailSuppression(req, res, ctx.supabase);
     if (resource === "email-send") return await handleEmailSend(req, res, ctx.supabase);
     if (resource === "email-segments") return await handleEmailSegments(req, res, ctx.supabase);
+    if (resource === "automations") return await handleAutomations(req, res, ctx.supabase);
+    if (resource === "automation-approvals") return await handleAutomationApprovals(req, res, ctx.supabase);
+    if (resource === "automations-tick") return await handleAutomationsTick(req, res, ctx.supabase);
     if (resource === "content-notes") return await handleContentNotes(req, res, ctx.supabase);
     return await handleTemplates(req, res, ctx.supabase);
   } catch (err) {
