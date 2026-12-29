@@ -7,6 +7,7 @@ import { renderCampaignEmail } from "../../api/_adapters/emailTemplate";
 import CampaignModal from "../components/CampaignModal";
 import SegmentModal from "../components/SegmentModal";
 import AutomationsView from "../components/AutomationsView";
+import LoadingBar from "../components/LoadingBar";
 
 // Brandon-only "Emails" page (Phase 1): audience segments computed from leads, and
 // manual broadcast campaigns sent via Resend with mandatory unsubscribe. Glass style,
@@ -91,6 +92,7 @@ export default function EmailsTab({ leads = [], suppressedIds }) {
   const [setupNeeded, setSetupNeeded] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [everLoaded, setEverLoaded] = useState(false); // full loader on first load, mini on refetch
   const [modal, setModal] = useState(null); // { segmentKey } | null
   const [segModal, setSegModal] = useState(null); // { initial } | null
   const [deleteTarget, setDeleteTarget] = useState(null); // custom segment pending delete | null
@@ -111,6 +113,7 @@ export default function EmailsTab({ leads = [], suppressedIds }) {
     setListings(Array.isArray(props?.properties) ? props.properties : []);
     setNewsletterTotal(news ? { total: news.total, unavailable: news.unavailable } : { total: 0, unavailable: true });
     setLoading(false);
+    setEverLoaded(true);
   }, []);
 
   useEffect(() => { refresh(); }, [refresh]);
@@ -280,9 +283,8 @@ export default function EmailsTab({ leads = [], suppressedIds }) {
                 <button onClick={() => setView("campaigns")} style={{ border: "none", background: "transparent", color: "var(--accent, #8A6D2F)", cursor: "pointer", fontSize: 12, fontWeight: 650, padding: 0 }}>View all →</button>
               )}
             </div>
-            {loading ? (
-              <div style={{ ...card, padding: "28px 24px", textAlign: "center", color: muted, fontSize: 13.5 }}>Loading…</div>
-            ) : recentCampaigns.length === 0 ? (
+            <LoadingBar loading={loading} variant="mini" label="Loading campaigns…">
+            {!loading && (recentCampaigns.length === 0 ? (
               <div style={{ ...card, padding: "28px 24px", textAlign: "center", color: muted, fontSize: 13.5 }}>
                 Nothing sent yet — your campaigns will show up here once you send one.
               </div>
@@ -299,12 +301,15 @@ export default function EmailsTab({ leads = [], suppressedIds }) {
                   </div>
                 ))}
               </div>
-            )}
+            ))}
+            </LoadingBar>
           </div>
         </div>
       )}
 
       {view === "segments" && (
+        <LoadingBar loading={loading} variant={everLoaded ? "mini" : "full"} label="Loading segments…">
+        {!loading && (
         <div style={{ display: "flex", flexDirection: "column", gap: 24 }}>
           {GROUP_ORDER.filter((g) => grouped[g]?.length).map((g) => (
             <div key={g}>
@@ -334,13 +339,15 @@ export default function EmailsTab({ leads = [], suppressedIds }) {
             )}
           </div>
         </div>
+        )}
+        </LoadingBar>
       )}
 
       {view === "campaigns" && (
+        <LoadingBar loading={loading} variant={everLoaded ? "mini" : "full"} label="Loading campaigns…">
+        {!loading && (
         <div>
-          {loading ? (
-            <div style={{ ...card, padding: 40, textAlign: "center", color: muted, fontSize: 14 }}>Loading campaigns…</div>
-          ) : campaigns.length === 0 ? (
+          {campaigns.length === 0 ? (
             <div style={{ ...card, padding: "40px 24px", textAlign: "center" }}>
               <p style={{ fontSize: 15, fontWeight: 600, color: "var(--text, #111)", margin: 0 }}>No campaigns yet</p>
               <p style={{ fontSize: 13, color: muted, margin: "6px 0 16px" }}>Create your first property-digest broadcast.</p>
@@ -361,6 +368,8 @@ export default function EmailsTab({ leads = [], suppressedIds }) {
             </div>
           )}
         </div>
+        )}
+        </LoadingBar>
       )}
 
       {view === "automations" && (

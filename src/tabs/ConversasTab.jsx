@@ -6,6 +6,7 @@ import { relTime } from "../utils";
 import Avatar from "../components/Avatar";
 import AnaToggle from "../components/AnaToggle";
 import ConversationDrawer from "../components/ConversationDrawer";
+import LoadingBar from "../components/LoadingBar";
 
 // Date filters (by last activity). Default: last 7 days.
 const DATE_FILTERS = [
@@ -97,11 +98,11 @@ export default function ConversasTab({ onConvert }) {
         })}
       </div>
 
-      {loading ? (
-        <div style={{ padding: "60px 0", textAlign: "center", color: "#999", fontSize: 14 }}>A carregar…</div>
-      ) : error ? (
+      {error ? (
         <div style={{ background: "#FFF1F2", border: "1px solid #FECDD3", color: "#BE123C", borderRadius: 12, padding: "12px 16px", fontSize: 13 }}>{error}</div>
-      ) : filtered.length === 0 ? (
+      ) : (
+      <LoadingBar loading={loading} variant="full" label="A carregar…">
+      {!loading && (filtered.length === 0 ? (
         <div style={{ background: "white", borderRadius: 16, border: "1px solid #EBEBEB", padding: "60px", textAlign: "center", color: "#CCC", fontSize: 14 }}>
           <div style={{ fontSize: 32, marginBottom: 12 }}>💬</div>
           {items.length === 0 ? "Ainda não há conversas." : "Nenhuma conversa neste período."}
@@ -147,6 +148,8 @@ export default function ConversasTab({ onConvert }) {
             </div>
           ))}
         </div>
+      ))}
+      </LoadingBar>
       )}
 
       {openConv && <ConversationDrawer conversation={openConv} onClose={() => setOpenConv(null)} onConvert={onConvert} />}

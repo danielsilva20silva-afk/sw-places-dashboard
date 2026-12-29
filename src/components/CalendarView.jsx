@@ -3,6 +3,7 @@ import { GOLD } from "../constants";
 import { t } from "../labels";
 import * as api from "../api";
 import EventModal from "./EventModal";
+import LoadingBar from "./LoadingBar";
 import {
   ymd, addDays, addMonths, startOfWeekMon, eventDayKey, timeLabel,
   weekdaysShort, monthTitle, eventTitle,
@@ -135,13 +136,13 @@ export default function CalendarView({ refreshKey = 0, onChanged, extraEvents })
         </div>
       )}
 
-      {firstLoad && refreshing ? (
-        <div style={{ padding: "60px 0", textAlign: "center", color: "var(--text-muted, #999)", fontSize: 14 }}>{t("cal_loading")}</div>
-      ) : error && allEvents.length === 0 ? (
+      {error && allEvents.length === 0 && !(firstLoad && refreshing) ? (
         <div style={{ background: "var(--danger-bg, #FFF1F2)", border: "1px solid var(--danger-border, #FECDD3)", color: "var(--danger, #BE123C)", borderRadius: 12, padding: "14px 16px", fontSize: 13 }}>
           {t("cal_not_connected")}
         </div>
       ) : (
+      <LoadingBar loading={firstLoad && refreshing} variant="full" label={t("cal_loading")}>
+      {!(firstLoad && refreshing) && (
       <>
         {error && (
           <div style={{ background: "var(--warn-bg, #FFF7ED)", border: "1px solid var(--warn-border, #FED7AA)", color: "var(--warn, #9A3412)", borderRadius: 10, padding: "10px 14px", fontSize: 12, marginBottom: 12 }}>
@@ -161,6 +162,8 @@ export default function CalendarView({ refreshKey = 0, onChanged, extraEvents })
         <MonthGrid anchor={anchor} byDay={byDay} todayKey={todayKey} onEvent={openEvent} onCreate={(d) => setModal({ prefillDate: d })} />
       )}
       </>
+      )}
+      </LoadingBar>
       )}
 
       {modal && (

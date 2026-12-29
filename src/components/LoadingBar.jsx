@@ -2,14 +2,17 @@ import usePrefersReducedMotion from "../usePrefersReducedMotion";
 import useRevealProgress from "../useRevealProgress";
 import { useThemeMode } from "../useTheme";
 
-// Slim, elegant in-app loader for brandon — the counterpart to the full-screen
-// globe splash (which stays only on the dashboard's first load). No globe, no HUD:
-// just a thin gold progress bar with a small label. `variant="full"` centres it in
+// Slim, elegant in-app loader — the counterpart to the full-screen globe splash
+// (which stays brandon-only, on the dashboard's first load). No globe, no HUD:
+// just a thin progress bar with a small label. `variant="full"` centres it in
 // the content area (initial loads); `variant="mini"` is a compact, unobtrusive
 // inline bar for re-fetches. Progress eases toward ~90% while the fetch is in
 // flight and snaps to 100% when data lands, with a brief complete beat before the
-// content rises in. prefers-reduced-motion → plain bar, no flourishes. swplaces
-// never renders this (its callers are brandon-only features).
+// content rises in. prefers-reduced-motion → plain bar, no flourishes.
+// Used by both dashboards: styling is token-driven (var(--token, <literal>)), so
+// it adopts each client's theme — brandon's tokens, or the neutral literals for
+// swplaces. Callers pass a language-appropriate `label` (English for brandon's
+// tabs, Portuguese for swplaces); the shared CalendarView passes an i18n label.
 export default function LoadingBar({ loading, variant = "full", label = "Loading…", children }) {
   const reduced = usePrefersReducedMotion();
   useThemeMode(); // re-render on theme toggle (styling is token-driven)

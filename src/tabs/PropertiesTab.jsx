@@ -3,6 +3,7 @@ import * as api from "../api";
 import { AREA_BANDS, BUDGET_BANDS } from "../../api/_adapters/emailSegments";
 import { formatEuro } from "../../api/_adapters/listings";
 import { selectChevron } from "../selectStyle";
+import LoadingBar from "../components/LoadingBar";
 
 // Brandon-only "Properties" page: live Blue Sky Villas listings from the external
 // read-only Neon DB (api/brandon-store.js?resource=properties). Grid of listing
@@ -88,6 +89,7 @@ function PropertyCard({ l }) {
 export default function PropertiesTab() {
   const [data, setData] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [everLoaded, setEverLoaded] = useState(false); // full loader on first load, mini on refetch
   const [unavailable, setUnavailable] = useState(false);
   const [search, setSearch] = useState("");
   const [area, setArea] = useState("all");
@@ -100,6 +102,7 @@ export default function PropertiesTab() {
     setData(res.properties || []);
     setUnavailable(!!res.unavailable);
     setLoading(false);
+    setEverLoaded(true);
   }, []);
   useEffect(() => { load(); }, [load]);
 
@@ -154,17 +157,17 @@ export default function PropertiesTab() {
         </select>
       </div>
 
-      {loading ? (
-        <div style={{ ...card, padding: 40, textAlign: "center", color: muted, fontSize: 14 }}>Loading properties…</div>
-      ) : filtered.length === 0 ? (
-        <div style={{ ...card, padding: "40px 24px", textAlign: "center", color: muted, fontSize: 14 }}>
-          {data.length === 0 ? "No listings available." : "No properties match these filters."}
-        </div>
-      ) : (
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", gap: 14 }}>
-          {filtered.map((l) => <PropertyCard key={l.id} l={l} />)}
-        </div>
-      )}
+      <LoadingBar loading={loading} variant={everLoaded ? "mini" : "full"} label="Loading properties…">
+        {!loading && (filtered.length === 0 ? (
+          <div style={{ ...card, padding: "40px 24px", textAlign: "center", color: muted, fontSize: 14 }}>
+            {data.length === 0 ? "No listings available." : "No properties match these filters."}
+          </div>
+        ) : (
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", gap: 14 }}>
+            {filtered.map((l) => <PropertyCard key={l.id} l={l} />)}
+          </div>
+        ))}
+      </LoadingBar>
     </div>
   );
 }

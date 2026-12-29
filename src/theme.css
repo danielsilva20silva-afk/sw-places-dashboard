@@ -342,10 +342,12 @@
 }
 
 /* ═══ BAR LOADER ═══════════════════════════════════════════════════════════
-   Brandon-only slim in-app loader (LoadingBar). Used for every in-app load that
-   is NOT the dashboard's first-load globe splash (e.g. the Ads tab). No globe, no
-   HUD — a thin gold progress bar with a small label. These classes only ever
-   appear in brandon DOM, so swplaces is unaffected. Theme-aware via tokens. */
+   Slim in-app loader (LoadingBar). Used for every in-app load that is NOT the
+   dashboard's first-load globe splash (e.g. the Ads tab). No globe, no HUD — a
+   thin progress bar with a small label. Used by BOTH dashboards now (brandon tabs,
+   swplaces Conversas, the shared CalendarView). Theme-aware via var(--token,
+   <literal>) tokens: brandon's token set, or the neutral light literals that
+   resolve for swplaces (which sets no theme). */
 .b-bar-host.full.loading { position: relative; min-height: 260px; }
 .b-bar-host.mini.loading { position: relative; min-height: 54px; }
 .b-bar-loader {

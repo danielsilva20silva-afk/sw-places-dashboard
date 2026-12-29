@@ -4,6 +4,7 @@ import { t } from "../labels";
 import { cleanField, sourceCampaignLabel } from "../utils";
 import * as api from "../api";
 import { renderTemplate, keyMatchesAny, keyMatchesCampaign, AUDIENCE_ORDER } from "../templatesUtils";
+import LoadingBar from "../components/LoadingBar";
 
 // WhatsApp message template manager. Groups templates by campaign match_key
 // (buyers reel is split by audience), with per-template editing, active toggle,
@@ -332,7 +333,6 @@ export default function TemplatesTab({ leads = [] }) {
     }
   };
 
-  if (loading) return <div style={{ padding: "60px 0", textAlign: "center", color: "var(--text-muted, #999)", fontSize: 14 }}>{t("tpl_loading")}</div>;
   if (loadError) return <div style={{ padding: "60px 0", textAlign: "center", color: "var(--danger, #BE123C)", fontSize: 14 }}>{t("tpl_load_failed")}</div>;
 
   // Selected group, defaulting to the first when the stored selection is gone
@@ -348,6 +348,9 @@ export default function TemplatesTab({ leads = [] }) {
         <p style={{ fontSize: 13, color: "var(--text-muted, #888)", margin: "4px 0 0" }}>{t("tpl_subtitle")}</p>
       </div>
 
+      <LoadingBar loading={loading} variant="full" label={t("tpl_loading")}>
+      {!loading && (
+      <>
       <PlaceholderHelp />
 
       {greetings && <GreetingsEditor initial={greetings} onSave={persistGreetings} />}
@@ -456,6 +459,9 @@ export default function TemplatesTab({ leads = [] }) {
           </div>
         </div>
       )}
+      </>
+      )}
+      </LoadingBar>
     </>
   );
 }
