@@ -15,10 +15,11 @@ import { DEFAULT_DAILY_BUDGET, CAMPAIGN_DRAIN_CAP, lisbonDayKey, remainingBudget
 import { sanitizeContentPost, buildContentWrite, contentWriteUrl, mapContentWriteResult } from "./_adapters/contentUpdate.js";
 import { buildNoteInsert, buildNoteUpdate, noteEmail } from "./_adapters/contentNotes.js";
 import { fetchNewsletterList, groupByLanguage, newsletterRecipients, newsletterFooter, audienceLabel, normalizeLang, TEST_UNSUBSCRIBE_URL } from "./_adapters/newsletterList.js";
+import { verifyResendWebhook, normalizeResendEvent } from "./_adapters/resendWebhook.js";
 import { verifyUnsub, unsubUrl } from "./_emailTokens.js";
 import { allowRequest, handleSession } from "./_session.js";
 
-/* global process */ // Node serverless runtime; eslint's config only sets browser globals.
+/* global process, Buffer */ // Node serverless runtime; eslint's config only sets browser globals.
 
 // Headroom for the heaviest route — the properties cold-cache build probes every listing's
 // live page (≈60 fetches, concurrency-limited). It runs in ~2s today, but a timeout would
@@ -1241,6 +1242,10 @@ const SEGMENT_COLS = "id, name, conditions, created_at";
 // within a global daily budget; brandon_email_sends is the aggregate daily send ledger.
 const QUEUE_TABLE = "brandon_email_queue";
 const SEND_LOG_TABLE = "brandon_email_sends";
+// Analytics: Resend webhook events (open/click/delivery), deduped by Svix id; and the
+// newsletter message→campaign map (no subscriber identity — see api/_emails.sql).
+const EVENTS_TABLE = "brandon_email_events";
+const NEWSLETTER_SENDS_TABLE = "brandon_newsletter_sends";
 
 // Global daily send budget (all real sends, Europe/Lisbon). Env override, else the default.
 function dailyEmailBudget() {
@@ -1261,6 +1266,35 @@ async function sentToday(supabase, now) {
     return 0;
   }
 }
+// Pull the Resend message id from a single-send response ({ id } or { data: { id } }).
+function resendMessageId(json) {
+  const id = json?.id ?? json?.data?.id;
+  return id ? String(id) : null;
+}
+// Pull the ordered message ids from a batch-send response ({ data: [{ id }, …] }).
+function resendBatchIds(json) {
+  const arr = Array.isArray(json?.data) ? json.data : [];
+  return arr.map((d) => (d?.id ? String(d.id) : null));
+}
+// A missing table OR a missing column (the analytics columns before the setup SQL is
+// run). PostgREST reports an unknown column as PGRST204; Postgres as 42703 / "does not
+// exist". Used so the message-id join degrades silently until the SQL has been applied.
+function isMissingSchema(error) {
+  return isMissingTable(error) || error?.code === "PGRST204" || error?.code === "42703";
+}
+// Best-effort: stamp the Resend message id on an already-sent row so a later webhook event
+// can join to it. Never on the critical path — a missing column (pre-SQL) is swallowed, so
+// the send/drip/automation flow is never broken by it.
+async function recordMessageId(supabase, table, id, messageId) {
+  if (!messageId) return;
+  try {
+    const r = await supabase.from(table).update({ resend_message_id: messageId }).eq("id", id);
+    if (r.error && !isMissingSchema(r.error)) console.error(`[emails] record message id (${table}):`, r.error.message);
+  } catch (e) {
+    console.error(`[emails] record message id (${table}):`, e?.message);
+  }
+}
+
 // Append an aggregate row to today's ledger (no recipient identity). Best-effort.
 async function logSends(supabase, source, count, now) {
   const n = Math.max(0, Math.floor(Number(count) || 0));
@@ -1546,6 +1580,7 @@ async function handleEmailSend(req, res, supabase) {
   // Build + send in chunks of 100 via the Resend batch endpoint.
   const sent = [];
   const failed = [];
+  const newsletterMsgIds = []; // Resend message ids for newsletter sends only (no email) → campaign map
   for (let i = 0; i < recipients.length; i += 100) {
     const chunk = recipients.slice(i, i + 100);
     const batch = chunk.map((r) => {
@@ -1579,7 +1614,10 @@ async function handleEmailSend(req, res, supabase) {
         console.error(`[emails] Resend batch HTTP ${resp.status}: ${body}`);
         chunk.forEach((r) => failed.push(r));
       } else {
-        chunk.forEach((r) => sent.push(r));
+        // Batch returns { data: [{ id }, …] } in request order. For newsletter sends keep
+        // ONLY the message ids (no email) so events can roll up to the campaign.
+        const ids = resendBatchIds(await resp.json().catch(() => null));
+        chunk.forEach((r, idx) => { sent.push(r); if (isNewsletter && ids[idx]) newsletterMsgIds.push(ids[idx]); });
       }
     } catch (e) {
       console.error("[emails] Resend batch error:", e?.message);
@@ -1613,7 +1651,215 @@ async function handleEmailSend(req, res, supabase) {
     console.error("[emails] record campaign:", e?.message);
   }
 
+  // Map the newsletter message ids → this campaign (message id ONLY, never the email) so
+  // open/click webhooks roll up to campaign-level counts. Best-effort; a missing table
+  // (analytics SQL not yet run) is skipped silently — the no-persistence rule is kept.
+  if (campaignId && newsletterMsgIds.length) {
+    const mapRows = newsletterMsgIds.map((mid) => ({ resend_message_id: mid, campaign_id: campaignId }));
+    try {
+      for (let i = 0; i < mapRows.length; i += 500) {
+        const mr = await supabase.from(NEWSLETTER_SENDS_TABLE).insert(mapRows.slice(i, i + 500));
+        if (mr.error) { if (!isMissingTable(mr.error)) console.error("[emails] newsletter map:", mr.error.message); break; }
+      }
+    } catch (e) { console.error("[emails] newsletter map:", e?.message); }
+  }
+
   return res.status(200).json({ ok: true, simulated, sent: sent.length, failed: failed.length, recipientCount: recipients.length, campaignId });
+}
+
+// ═══════════════════════════ EMAIL ANALYTICS ═══════════════════════════
+// Open/click tracking via Resend webhooks + the Overview's analytics. The webhook
+// (?resource=email-events) is PUBLIC but Svix-verified (api/_adapters/resendWebhook.js);
+// it writes ONLY to the event ledger (brandon_email_events) and the newsletter map, never
+// to leads. ?resource=email-analytics is session-gated and read-only. Tables/columns in
+// api/_emails.sql; everything degrades to "not tracked yet" until that SQL is run.
+
+// The exact bytes Resend sent, for Svix verification. Vercel parses JSON into req.body and
+// doesn't retain the raw stream, so fall back to re-serializing the parsed body (Resend
+// sends compact JSON that round-trips). Prefer a platform-provided raw body if present.
+function rawBodyOf(req) {
+  if (typeof req.rawBody === "string") return req.rawBody;
+  if (Buffer.isBuffer(req.rawBody)) return req.rawBody.toString("utf8");
+  if (typeof req.body === "string") return req.body;
+  try { return JSON.stringify(req.body ?? {}); } catch { return ""; }
+}
+
+// Resolve a Resend message id back to the send it belongs to. Checks the campaign queue,
+// then automation sends, then the newsletter map (campaign only, no lead). Tolerant of a
+// not-yet-migrated resend_message_id column (→ unknown).
+async function resolveSendTarget(supabase, messageId) {
+  const unknown = { source: "unknown", campaignId: null, automationId: null, leadId: null };
+  if (!messageId) return unknown;
+  try {
+    const q = await supabase.from(QUEUE_TABLE).select("campaign_id, lead_id").eq("resend_message_id", messageId).limit(1).maybeSingle();
+    if (!q.error && q.data) return { source: "campaign", campaignId: q.data.campaign_id || null, automationId: null, leadId: q.data.lead_id ? String(q.data.lead_id) : null };
+  } catch { /* fall through */ }
+  try {
+    const a = await supabase.from(AUTOMATION_SENDS_TABLE).select("automation_id, lead_id").eq("resend_message_id", messageId).limit(1).maybeSingle();
+    if (!a.error && a.data) return { source: "automation", campaignId: null, automationId: a.data.automation_id || null, leadId: a.data.lead_id ? String(a.data.lead_id) : null };
+  } catch { /* fall through */ }
+  try {
+    const n = await supabase.from(NEWSLETTER_SENDS_TABLE).select("campaign_id").eq("resend_message_id", messageId).limit(1).maybeSingle();
+    if (!n.error && n.data) return { source: "newsletter", campaignId: n.data.campaign_id || null, automationId: null, leadId: null };
+  } catch { /* fall through */ }
+  return unknown;
+}
+
+// PUBLIC webhook receiver — Resend email.* events. Verify the Svix signature BEFORE
+// trusting anything; reject unsigned/invalid with 401. Idempotent (dedupe by svix id).
+// Writes only to the event ledger + (via resolve) reads the send tables — never leads.
+async function handleEmailEvents(req, res, supabase) {
+  if (req.method !== "POST") { res.setHeader("Allow", "POST"); return res.status(405).json({ error: "Method not allowed" }); }
+  const secret = process.env.RESEND_WEBHOOK_SECRET;
+  if (!secret) { console.error("[email-events] RESEND_WEBHOOK_SECRET not set"); return res.status(500).json({ error: "Webhook not configured" }); }
+
+  const rawBody = rawBodyOf(req);
+  const verdict = verifyResendWebhook({ rawBody, headers: req.headers, secret });
+  if (!verdict.ok) return res.status(401).json({ error: "Invalid signature" }); // never trust unverified
+
+  let payload;
+  try { payload = (req.body && typeof req.body === "object") ? req.body : JSON.parse(rawBody || "{}"); }
+  catch { return res.status(400).json({ error: "Bad payload" }); }
+
+  const evt = normalizeResendEvent(payload);
+  const svixId = String(req.headers["svix-id"] || "");
+  // Ack (200) anything we don't track or can't key, so Resend doesn't retry forever.
+  if (!evt.kind || !svixId || !evt.messageId) return res.status(200).json({ ok: true, ignored: true });
+
+  const target = await resolveSendTarget(supabase, evt.messageId);
+  const row = {
+    svix_id: svixId, event_type: evt.kind, resend_message_id: evt.messageId,
+    source: target.source, campaign_id: target.campaignId, automation_id: target.automationId,
+    lead_id: target.leadId,
+    occurred_at: evt.occurredAt ? new Date(evt.occurredAt).toISOString() : new Date().toISOString(),
+  };
+  // Idempotent insert: unique(svix_id) + ignoreDuplicates → repeat deliveries are no-ops.
+  const ins = await supabase.from(EVENTS_TABLE).upsert(row, { onConflict: "svix_id", ignoreDuplicates: true });
+  if (ins.error) {
+    if (isMissingSchema(ins.error)) { console.error("[email-events] ledger not migrated — run api/_emails.sql"); return res.status(200).json({ ok: true, stored: false }); }
+    console.error("[email-events] insert:", ins.error.message);
+    return res.status(500).json({ error: "store failed" });
+  }
+  return res.status(200).json({ ok: true });
+}
+
+// Monday (Lisbon-day-key) helpers for the weekly bars — pure string/date arithmetic over
+// 'YYYY-MM-DD' keys (the keys are labels, so UTC-midnight math is exact).
+function mondayKey(dayKey) {
+  const d = new Date(`${dayKey}T00:00:00Z`);
+  const dow = (d.getUTCDay() + 6) % 7; // Mon=0 … Sun=6
+  d.setUTCDate(d.getUTCDate() - dow);
+  return d.toISOString().slice(0, 10);
+}
+function addDaysKey(key, days) {
+  const d = new Date(`${key}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+// Emails sent per week for the last 8 weeks, from the aggregate ledger (no identity).
+async function weeklySendSeries(supabase, now) {
+  const todayKey = lisbonDayKey(now) || new Date(now).toISOString().slice(0, 10);
+  const thisMon = mondayKey(todayKey);
+  const starts = [];
+  for (let i = 7; i >= 0; i--) starts.push(addDaysKey(thisMon, -7 * i));
+  const buckets = starts.map((start) => ({ weekStart: start, label: start.slice(5), sent: 0 }));
+  try {
+    const r = await supabase.from(SEND_LOG_TABLE).select("day, n").gte("day", starts[0]);
+    if (r.error) { if (isMissingTable(r.error)) return buckets; throw new Error(r.error.message); }
+    for (const row of r.data || []) {
+      const k = String(row.day);
+      for (let i = buckets.length - 1; i >= 0; i--) {
+        if (k >= buckets[i].weekStart) { buckets[i].sent += Number(row.n) || 0; break; }
+      }
+    }
+  } catch (e) { console.error("[email-analytics] weekly:", e?.message); }
+  return buckets;
+}
+
+// Aggregate the event ledger into per-campaign / per-automation counts. Bounded window so
+// the dashboard query stays cheap. Missing schema → empty (feature not set up yet).
+async function aggregateEvents(supabase) {
+  const empty = { byCampaign: new Map(), byAutomation: new Map(), tracking: false, since: null };
+  try {
+    const r = await supabase.from(EVENTS_TABLE)
+      .select("event_type, campaign_id, automation_id, occurred_at")
+      .in("event_type", ["delivered", "opened", "clicked", "bounced", "complained"])
+      .order("occurred_at", { ascending: true }).limit(50000);
+    if (r.error) { if (isMissingSchema(r.error)) return empty; throw new Error(r.error.message); }
+    const rows = r.data || [];
+    if (!rows.length) return empty;
+    const byCampaign = new Map();
+    const byAutomation = new Map();
+    let since = null;
+    const bump = (map, key, type) => {
+      if (!key) return;
+      const k = String(key);
+      let e = map.get(k);
+      if (!e) { e = { delivered: 0, opened: 0, clicked: 0, bounced: 0, complained: 0 }; map.set(k, e); }
+      if (e[type] != null) e[type]++;
+    };
+    for (const row of rows) {
+      if (!since && row.occurred_at) since = row.occurred_at;
+      bump(byCampaign, row.campaign_id, row.event_type);
+      bump(byAutomation, row.automation_id, row.event_type);
+    }
+    return { byCampaign, byAutomation, tracking: true, since };
+  } catch (e) {
+    console.error("[email-analytics] aggregate:", e?.message);
+    return empty;
+  }
+}
+
+// Derive open/click rates from a counts bucket. No events (e.g. a send predating the
+// webhook) → rates null so the UI shows "—".
+function rateFrom(e) {
+  if (!e) return { delivered: 0, opened: 0, clicked: 0, bounced: 0, complained: 0, openRate: null, clickRate: null, hasEvents: false };
+  const denom = e.delivered || 0;
+  return {
+    delivered: e.delivered, opened: e.opened, clicked: e.clicked, bounced: e.bounced, complained: e.complained,
+    openRate: denom > 0 ? e.opened / denom : null,
+    clickRate: denom > 0 ? e.clicked / denom : null,
+    hasEvents: (e.delivered + e.opened + e.clicked + e.bounced + e.complained) > 0,
+  };
+}
+
+// Overview analytics (session-gated, read-only): weekly sent bars, per-campaign and
+// per-automation open/click rates, today's budget, and section counts.
+async function handleEmailAnalytics(req, res, supabase) {
+  if (req.method !== "GET") { res.setHeader("Allow", "GET"); return res.status(405).json({ error: "Method not allowed" }); }
+  const now = Date.now();
+
+  const probe = await supabase.from(CAMPAIGNS_TABLE).select("id").limit(1);
+  if (probe.error && isMissingTable(probe.error)) {
+    return res.status(200).json({ unavailable: true, setupNeeded: true, weeklySends: [], campaigns: [], automations: [], counts: { campaigns: 0, automations: 0 }, budget: { dailyBudget: dailyEmailBudget(), sentToday: 0 }, tracking: false, trackingSince: null });
+  }
+
+  const [weeklySends, campRes, autoRes, agg, sent] = await Promise.all([
+    weeklySendSeries(supabase, now),
+    supabase.from(CAMPAIGNS_TABLE).select("id, subject, segment_name, status, sent_count, sent_at, created_at").order("created_at", { ascending: false }).limit(50),
+    supabase.from(AUTOMATIONS_TABLE).select("id, name, emoji, sent_count").order("created_at", { ascending: false }).limit(50),
+    aggregateEvents(supabase),
+    sentToday(supabase, now),
+  ]);
+
+  const campaigns0 = campRes.error ? [] : (campRes.data || []);
+  const automations0 = autoRes.error ? [] : (autoRes.data || []);
+
+  const campaigns = campaigns0.map((c) => ({
+    id: c.id, subject: c.subject, segmentName: c.segment_name, status: c.status,
+    sent: c.sent_count ?? 0, at: c.sent_at || c.created_at, ...rateFrom(agg.byCampaign.get(String(c.id))),
+  }));
+  const automations = automations0.map((a) => ({
+    id: a.id, name: a.name, emoji: a.emoji, sent: a.sent_count ?? 0, ...rateFrom(agg.byAutomation.get(String(a.id))),
+  }));
+
+  return res.status(200).json({
+    weeklySends, campaigns, automations,
+    counts: { campaigns: campaigns0.length, automations: automations0.length },
+    budget: { dailyBudget: dailyEmailBudget(), sentToday: sent },
+    tracking: agg.tracking, trackingSince: agg.since, unavailable: false,
+  });
 }
 
 // ═══════════════════════════ EMAIL AUTOMATIONS ═══════════════════════════
@@ -1796,6 +2042,7 @@ async function sendAutomationEmail(supabase, { automationId, enrollmentId, lead,
     const apiKey = process.env.RESEND_API_KEY;
     const unsubscribeUrl = unsubUrl(origin, lead.id);
     const { html, text } = renderCampaignEmail({ subject, intro, properties, unsubscribeUrl });
+    let messageId = null;
     if (apiKey) {
       const resp = await fetch("https://api.resend.com/emails", {
         method: "POST",
@@ -1803,13 +2050,23 @@ async function sendAutomationEmail(supabase, { automationId, enrollmentId, lead,
         body: JSON.stringify({ from, to: [lead.email], subject, html, text, headers: { "List-Unsubscribe": `<${unsubscribeUrl}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" } }),
       });
       if (!resp.ok) { console.error(`[automations] Resend HTTP ${resp.status}: ${await resp.text().catch(() => "")}`); return { ok: false }; }
+      messageId = resendMessageId(await resp.json().catch(() => null));
     } else {
       console.log(`[automations] SIMULATED send (no RESEND_API_KEY): to ${lead.email}, subject "${subject}"`);
     }
-    await supabase.from(AUTOMATION_SENDS_TABLE).insert({ automation_id: automationId, enrollment_id: enrollmentId, lead_id: String(lead.id), email: lead.email, subject }).then(
-      (r) => { if (r.error && !isMissingTable(r.error)) console.error("[automations] record send:", r.error.message); },
-      () => {}
-    );
+    // Record the send (source of truth for the 7-day rail). Include the Resend message id
+    // for the analytics join; if that column isn't migrated yet, retry without it so the
+    // rail is NEVER broken by a pending migration.
+    const sendRow = { automation_id: automationId, enrollment_id: enrollmentId, lead_id: String(lead.id), email: lead.email, subject };
+    if (messageId) sendRow.resend_message_id = messageId;
+    try {
+      let ins = await supabase.from(AUTOMATION_SENDS_TABLE).insert(sendRow);
+      if (ins.error && messageId && isMissingSchema(ins.error)) {
+        delete sendRow.resend_message_id;
+        ins = await supabase.from(AUTOMATION_SENDS_TABLE).insert(sendRow);
+      }
+      if (ins.error && !isMissingTable(ins.error)) console.error("[automations] record send:", ins.error.message);
+    } catch { /* best-effort */ }
     return { ok: true, simulated: !apiKey };
   } catch (e) {
     console.error("[automations] sendAutomationEmail:", e?.message);
@@ -1855,6 +2112,7 @@ async function sendOneCampaignEmail({ leadId, email, subject, intro, properties,
     const apiKey = process.env.RESEND_API_KEY;
     const unsubscribeUrl = unsubUrl(origin, leadId);
     const { html, text } = renderCampaignEmail({ subject, intro, properties: Array.isArray(properties) ? properties : [], unsubscribeUrl });
+    let messageId = null;
     if (apiKey) {
       const resp = await fetch("https://api.resend.com/emails", {
         method: "POST",
@@ -1862,10 +2120,11 @@ async function sendOneCampaignEmail({ leadId, email, subject, intro, properties,
         body: JSON.stringify({ from, to: [email], subject, html, text, headers: { "List-Unsubscribe": `<${unsubscribeUrl}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" } }),
       });
       if (!resp.ok) { console.error(`[emails] drip Resend HTTP ${resp.status}: ${await resp.text().catch(() => "")}`); return { ok: false }; }
+      messageId = resendMessageId(await resp.json().catch(() => null));
     } else {
       console.log(`[emails] SIMULATED drip send (no RESEND_API_KEY): to ${email}, subject "${subject}"`);
     }
-    return { ok: true, simulated: !apiKey };
+    return { ok: true, simulated: !apiKey, messageId };
   } catch (e) {
     console.error("[emails] sendOneCampaignEmail:", e?.message);
     return { ok: false };
@@ -1905,6 +2164,10 @@ async function drainCampaignQueue(supabase, { budget, suppressed, origin, now })
     const sr = await sendOneCampaignEmail({ leadId: row.lead_id, email: row.email, subject: camp.subject, intro: camp.intro, properties: camp.properties, origin });
     if (sr.ok) {
       await supabase.from(QUEUE_TABLE).update({ status: "sent", sent_at: nowIso }).eq("id", row.id);
+      // Stamp the Resend message id separately (best-effort) so a missing column pre-SQL
+      // can NEVER leave the row 'queued' and cause a re-send. The row keeps campaign_id +
+      // lead_id, so an open/click webhook joins back through it.
+      await recordMessageId(supabase, QUEUE_TABLE, row.id, sr.messageId);
       out.sent++;
       sentByCampaign.set(String(row.campaign_id), (sentByCampaign.get(String(row.campaign_id)) || 0) + 1);
     }
@@ -2478,7 +2741,7 @@ export default async function handler(req, res) {
   }
   // Emails feature (segments / campaigns / suppression / newsletter audience /
   // automations) — brandon-only.
-  if ((resource === "email-campaigns" || resource === "email-suppression" || resource === "email-send" || resource === "email-segments" || resource === "newsletter-subscribers" || resource === "automations" || resource === "automation-approvals" || resource === "automations-tick") && !serverConfig.emailsEnabled) {
+  if ((resource === "email-campaigns" || resource === "email-suppression" || resource === "email-send" || resource === "email-segments" || resource === "newsletter-subscribers" || resource === "automations" || resource === "automation-approvals" || resource === "automations-tick" || resource === "email-events" || resource === "email-analytics") && !serverConfig.emailsEnabled) {
     return res.status(403).json({ error: "Emails aren't available for this client." });
   }
   // Properties feature (live BSV listings from the external Neon DB) — brandon-only.
@@ -2490,9 +2753,9 @@ export default async function handler(req, res) {
   if ((resource === "content-calendar" || resource === "content-update" || resource === "content-notes") && !serverConfig.contentEnabled) {
     return res.status(403).json({ error: "The content calendar isn't available for this client." });
   }
-  const KNOWN = ["links", "templates", "greetings", "actions", "archive", "ads-insights", "meta-pull", "email-campaigns", "email-suppression", "email-send", "email-segments", "newsletter-subscribers", "automations", "automation-approvals", "automations-tick", "properties", "content-calendar", "content-update", "content-notes"];
+  const KNOWN = ["links", "templates", "greetings", "actions", "archive", "ads-insights", "meta-pull", "email-campaigns", "email-suppression", "email-send", "email-segments", "newsletter-subscribers", "automations", "automation-approvals", "automations-tick", "email-events", "email-analytics", "properties", "content-calendar", "content-update", "content-notes"];
   if (!KNOWN.includes(resource)) {
-    return res.status(400).json({ error: "resource inválido (usa 'links', 'templates', 'greetings', 'actions', 'archive', 'ads-insights', 'meta-pull', 'email-campaigns', 'email-suppression', 'email-send', 'email-segments', 'newsletter-subscribers', 'automations', 'automation-approvals', 'automations-tick', 'properties', 'content-calendar', 'content-update', 'content-notes' ou 'unsubscribe')." });
+    return res.status(400).json({ error: "resource inválido (usa 'links', 'templates', 'greetings', 'actions', 'archive', 'ads-insights', 'meta-pull', 'email-campaigns', 'email-suppression', 'email-send', 'email-segments', 'newsletter-subscribers', 'automations', 'automation-approvals', 'automations-tick', 'email-events', 'email-analytics', 'properties', 'content-calendar', 'content-update', 'content-notes' ou 'unsubscribe')." });
   }
 
   // Reads and writes need a signed-in session, new resources included. Left out: meta-pull
@@ -2500,6 +2763,7 @@ export default async function handler(req, res) {
   // ads-insights' GET (ad figures, no lead's data), which is public on purpose.
   const ownAuth = resource === "meta-pull"
     || resource === "automations-tick" // its own x-tick-secret (checked in the handler)
+    || resource === "email-events"     // PUBLIC webhook; verifies the Svix signature itself
     || (req.method === "GET" && resource === "templates" && req.query?.token !== undefined)
     || (req.method === "GET" && resource === "ads-insights");
   if (!ownAuth && !allowRequest(req, res)) return;
@@ -2566,6 +2830,8 @@ export default async function handler(req, res) {
     if (resource === "automations") return await handleAutomations(req, res, ctx.supabase);
     if (resource === "automation-approvals") return await handleAutomationApprovals(req, res, ctx.supabase);
     if (resource === "automations-tick") return await handleAutomationsTick(req, res, ctx.supabase);
+    if (resource === "email-events") return await handleEmailEvents(req, res, ctx.supabase);
+    if (resource === "email-analytics") return await handleEmailAnalytics(req, res, ctx.supabase);
     if (resource === "content-notes") return await handleContentNotes(req, res, ctx.supabase);
     return await handleTemplates(req, res, ctx.supabase);
   } catch (err) {

@@ -188,3 +188,52 @@ create table if not exists brandon_email_sends (
   created_at timestamptz not null default now()
 );
 create index if not exists brandon_email_sends_day_idx on brandon_email_sends(day);
+
+-- ════════════════════════════════════════════════════════════════════════════
+-- Email ANALYTICS — open/click tracking via Resend webhooks (Emails tab Overview).
+-- Backs api/brandon-store.js (?resource=email-events = the verified Resend webhook
+-- receiver; ?resource=email-analytics = the Overview's charts). Verification is the
+-- pure api/_adapters/resendWebhook.js (Svix HMAC). SAFE TO RE-RUN — all ALTERs use
+-- IF NOT EXISTS and all tables use IF NOT EXISTS.
+--
+-- brandon_email_events is REPURPOSED here as the webhook event ledger (it used to be a
+-- per-recipient send log that newer code no longer writes to). The old columns stay for
+-- compatibility; the webhook rows use the new columns below.
+-- ════════════════════════════════════════════════════════════════════════════
+
+-- Webhook event ledger. One row per verified Resend event, deduped by Svix id so repeat
+-- deliveries are idempotent. For lead campaigns + automations lead_id is set; for the
+-- newsletter it is NULL (no subscriber identity is ever stored — only the message id,
+-- which is an opaque Resend id, mapped to a campaign).
+alter table brandon_email_events add column if not exists svix_id           text;
+alter table brandon_email_events add column if not exists event_type        text;      -- delivered|opened|clicked|bounced|complained
+alter table brandon_email_events add column if not exists resend_message_id text;
+alter table brandon_email_events add column if not exists automation_id     uuid;
+alter table brandon_email_events add column if not exists source            text;      -- campaign|automation|newsletter|unknown
+alter table brandon_email_events add column if not exists occurred_at       timestamptz;
+-- Old columns were NOT NULL; webhook rows don't populate them (newsletter has no lead).
+alter table brandon_email_events alter column lead_id drop not null;
+alter table brandon_email_events alter column status  drop not null;
+-- Idempotency: one row per Svix delivery id (insert … on conflict (svix_id) do nothing).
+create unique index if not exists brandon_email_events_svix_uq  on brandon_email_events(svix_id);
+create index        if not exists brandon_email_events_type_idx on brandon_email_events(event_type);
+create index        if not exists brandon_email_events_auto_idx on brandon_email_events(automation_id);
+create index        if not exists brandon_email_events_msg_idx  on brandon_email_events(resend_message_id);
+-- (brandon_email_events_campaign_idx + _lead_idx already exist from Phase 1.)
+
+-- Join key: store the Resend message id on each real send so a webhook event can be
+-- attributed back to its campaign/automation/lead.
+alter table brandon_email_queue      add column if not exists resend_message_id text;
+alter table brandon_automation_sends add column if not exists resend_message_id text;
+create index if not exists brandon_email_queue_msg_idx      on brandon_email_queue(resend_message_id);
+create index if not exists brandon_automation_sends_msg_idx on brandon_automation_sends(resend_message_id);
+
+-- Newsletter message → campaign map. Newsletter keeps the no-persistence rule: we store
+-- ONLY the opaque Resend message id and the campaign it belongs to — never the
+-- subscriber's email or any identity — so newsletter events roll up to campaign-level
+-- aggregate counts.
+create table if not exists brandon_newsletter_sends (
+  resend_message_id text primary key,
+  campaign_id       uuid references brandon_email_campaigns(id) on delete cascade,
+  created_at        timestamptz not null default now()
+);

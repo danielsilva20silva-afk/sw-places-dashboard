@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, useCallback } from "react";
+import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid } from "recharts";
 import { GOLD } from "../constants";
 import * as api from "../api";
 import { computeSegments, computeCustomSegments, makeCustomSegment, recipientsForSegment } from "../../api/_adapters/emailSegments";
@@ -94,6 +95,112 @@ function CampaignProgress({ c, dailyBudget }) {
   return <div style={{ fontSize: 12, color: muted, whiteSpace: "nowrap" }}>{text}</div>;
 }
 
+// Chart ink that works in both brandon themes (recharts SVG props can't use CSS var()),
+// mirroring the Ads tab. swplaces never renders this component (emailsEnabled off).
+function emailChartInk() {
+  const dark = typeof document !== "undefined" && document.documentElement.getAttribute("data-theme") === "brandon-dark";
+  return {
+    grid: dark ? "rgba(255,255,255,0.08)" : "#EFEDE8",
+    tick: dark ? "#8C867C" : "#AAA",
+    bar: dark ? "rgba(201,169,110,0.30)" : "#E7DFCB",
+  };
+}
+const pct = (r) => (r == null ? "—" : `${Math.round(r * 100)}%`);
+
+// One performance row: name, sent count, open%, click%. "—" rates for sends predating
+// the webhook (hasEvents false). A small bounce/complaint flag when present.
+function PerfRow({ label, emoji, sent, openRate, clickRate, hasEvents, bounced, complained }) {
+  return (
+    <div style={{ display: "grid", gridTemplateColumns: "1fr auto auto auto", gap: 10, alignItems: "center", padding: "7px 0", borderTop: "1px solid var(--border-soft, #ECE8E0)" }}>
+      <span style={{ fontSize: 12.5, color: "var(--text, #111)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 }}>
+        {emoji ? `${emoji} ` : ""}{label}
+        {(bounced > 0 || complained > 0) && (
+          <span style={{ fontSize: 10.5, color: "var(--danger, #B91C1C)", marginLeft: 8 }}>
+            {bounced > 0 ? `${bounced} bounced` : ""}{bounced > 0 && complained > 0 ? " · " : ""}{complained > 0 ? `${complained} spam` : ""}
+          </span>
+        )}
+      </span>
+      <span style={{ fontSize: 12.5, color: muted, textAlign: "right", width: 58 }}>{sent} sent</span>
+      <span style={{ fontSize: 12.5, fontWeight: 650, color: hasEvents ? "var(--text, #111)" : faint, textAlign: "right", width: 48 }}>{pct(openRate)}</span>
+      <span style={{ fontSize: 12.5, fontWeight: 650, color: hasEvents ? "var(--text, #111)" : faint, textAlign: "right", width: 48 }}>{pct(clickRate)}</span>
+    </div>
+  );
+}
+
+// Overview analytics: weekly sent bars, per-campaign / per-automation open & click rates,
+// and section counts. Styling matches the Ads tab charts. `counts` is assembled by the
+// caller from data it already holds (segments, newsletter) plus the analytics payload.
+function EmailAnalytics({ analytics, counts }) {
+  const ink = emailChartInk();
+  const weekly = (analytics.weeklySends || []).map((w) => ({ label: w.label, sent: Number(w.sent) || 0 }));
+  const hasWeekly = weekly.some((w) => w.sent > 0);
+  // Campaigns actually sent (skip drafts); automations that have sent at least once.
+  const camps = (analytics.campaigns || []).filter((c) => (c.sent || 0) > 0 || c.status === "sent" || c.status === "sending").slice(0, 8);
+  const autos = (analytics.automations || []).filter((a) => (a.sent || 0) > 0).slice(0, 8);
+  const countChips = [
+    { label: "Segments", value: counts.segments },
+    { label: "Campaigns", value: counts.campaigns },
+    { label: "Automations", value: counts.automations },
+    { label: "Newsletter subs", value: counts.newsletter == null ? "—" : counts.newsletter },
+  ];
+  return (
+    <div>
+      <p style={sectionLabel}>Analytics</p>
+
+      {/* Section counts */}
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))", gap: 10, marginBottom: 16 }}>
+        {countChips.map((c) => (
+          <div key={c.label} style={{ ...card, padding: "11px 14px", display: "flex", flexDirection: "column", gap: 2 }}>
+            <span style={{ fontSize: 20, fontWeight: 700, color: "var(--text, #111)", lineHeight: 1.1 }}>{c.value}</span>
+            <span style={{ fontSize: 11, color: faint }}>{c.label}</span>
+          </div>
+        ))}
+      </div>
+
+      {/* Emails sent per week (last 8 weeks) */}
+      <div style={{ ...card, padding: "14px 16px 10px", marginBottom: 16 }}>
+        <div style={{ fontSize: 12.5, fontWeight: 650, color: "var(--text, #111)", marginBottom: 8 }}>Emails sent · last 8 weeks</div>
+        {hasWeekly ? (
+          <ResponsiveContainer width="100%" height={180}>
+            <BarChart data={weekly} margin={{ top: 6, right: 4, left: -22, bottom: 0 }}>
+              <CartesianGrid strokeDasharray="3 3" stroke={ink.grid} vertical={false} />
+              <XAxis dataKey="label" tick={{ fontSize: 10, fill: ink.tick }} tickLine={false} axisLine={false} />
+              <YAxis tick={{ fontSize: 11, fill: ink.tick }} tickLine={false} axisLine={false} allowDecimals={false} />
+              <Tooltip formatter={(v) => [`${v} sent`, ""]} labelFormatter={(l) => `Week of ${l}`} cursor={{ fill: "rgba(201,169,110,0.08)" }} />
+              <Bar dataKey="sent" name="Sent" fill={ink.bar} radius={[3, 3, 0, 0]} />
+            </BarChart>
+          </ResponsiveContainer>
+        ) : (
+          <div style={{ fontSize: 12.5, color: faint, padding: "18px 2px" }}>No sends in the last 8 weeks yet.</div>
+        )}
+      </div>
+
+      {/* Open & click rate per campaign / automation */}
+      {(camps.length > 0 || autos.length > 0) && (
+        <div style={{ ...card, padding: "14px 16px" }}>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr auto auto auto", gap: 10, paddingBottom: 6 }}>
+            <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: "0.4px", textTransform: "uppercase", color: faint }}>Campaign / automation</span>
+            <span style={{ fontSize: 11, fontWeight: 700, color: faint, textAlign: "right", width: 58 }}>Sent</span>
+            <span style={{ fontSize: 11, fontWeight: 700, color: faint, textAlign: "right", width: 48 }}>Open</span>
+            <span style={{ fontSize: 11, fontWeight: 700, color: faint, textAlign: "right", width: 48 }}>Click</span>
+          </div>
+          {camps.map((c) => (
+            <PerfRow key={`c-${c.id}`} label={c.subject || "(no subject)"} sent={c.sent} openRate={c.openRate} clickRate={c.clickRate} hasEvents={c.hasEvents} bounced={c.bounced} complained={c.complained} />
+          ))}
+          {autos.map((a) => (
+            <PerfRow key={`a-${a.id}`} label={a.name || "Automation"} emoji={a.emoji} sent={a.sent} openRate={a.openRate} clickRate={a.clickRate} hasEvents={a.hasEvents} bounced={a.bounced} complained={a.complained} />
+          ))}
+        </div>
+      )}
+
+      {/* Privacy note — mandatory per the brief. */}
+      <p style={{ fontSize: 11.5, color: faint, margin: "10px 2px 0", lineHeight: 1.5 }}>
+        Open rates are approximate — privacy proxies (Apple Mail, Gmail) pre-load images and inflate opens. Treat clicks as the reliable signal. A “—” means a send predates open/click tracking.
+      </p>
+    </div>
+  );
+}
+
 export default function EmailsTab({ leads = [], suppressedIds }) {
   const [view, setView] = useState("overview");
   const [suppressed, setSuppressed] = useState(() => new Set((suppressedIds || []).map(String)));
@@ -103,6 +210,7 @@ export default function EmailsTab({ leads = [], suppressedIds }) {
   const [listings, setListings] = useState([]); // live BSV listings for the composer
   const [newsletterTotal, setNewsletterTotal] = useState(null); // { total, unavailable } — live, never stored
   const [budget, setBudget] = useState({ dailyBudget: 80, sentToday: 0 }); // global daily send budget
+  const [analytics, setAnalytics] = useState(null); // Overview analytics (open/click, weekly sends) — null until loaded
   const [setupNeeded, setSetupNeeded] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -116,9 +224,10 @@ export default function EmailsTab({ leads = [], suppressedIds }) {
 
   const refresh = useCallback(async () => {
     setLoading(true);
-    const [camp, supp, segs, props, news] = await Promise.all([api.getEmailCampaigns(), api.getEmailSuppressionRows(), api.getEmailSegments(), api.getProperties(), api.getNewsletterAudience()]);
+    const [camp, supp, segs, props, news, anal] = await Promise.all([api.getEmailCampaigns(), api.getEmailSuppressionRows(), api.getEmailSegments(), api.getProperties(), api.getNewsletterAudience(), api.getEmailAnalytics()]);
     setCampaigns(camp.campaigns || []);
     if (camp.budget) setBudget(camp.budget);
+    setAnalytics(anal && !anal.unavailable ? anal : null);
     setSetupNeeded(!!camp.setupNeeded);
     setUnavailable(!!camp.unavailable);
     const rows = Array.isArray(supp) ? supp : [];
@@ -281,6 +390,19 @@ export default function EmailsTab({ leads = [], suppressedIds }) {
             Today's sends: <strong style={{ color: "var(--text, #111)", fontWeight: 650 }}>{budget.sentToday}</strong> of {budget.dailyBudget}
             <span style={{ color: faint }}>· campaigns send ~{budget.dailyBudget}/day to protect deliverability</span>
           </div>
+
+          {/* Analytics — weekly sends, open/click rates, section counts (open/click tracking) */}
+          {analytics && (
+            <EmailAnalytics
+              analytics={analytics}
+              counts={{
+                segments: allSegments.length,
+                campaigns: analytics.counts?.campaigns ?? campaigns.length,
+                automations: analytics.counts?.automations ?? 0,
+                newsletter: newsletterTotal == null ? null : (newsletterTotal.unavailable ? null : newsletterTotal.total),
+              }}
+            />
+          )}
 
           {/* Start a campaign — curated starting points */}
           <div>

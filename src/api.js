@@ -174,6 +174,34 @@ const EMAIL_CAMPAIGNS_URL = "/api/brandon-store?resource=email-campaigns";
 const EMAIL_SUPPRESSION_URL = "/api/brandon-store?resource=email-suppression";
 const EMAIL_SEND_URL = "/api/brandon-store?resource=email-send";
 const EMAIL_SEGMENTS_URL = "/api/brandon-store?resource=email-segments";
+const EMAIL_ANALYTICS_URL = "/api/brandon-store?resource=email-analytics";
+
+// GET analytics → { weeklySends:[{weekStart,label,sent}], campaigns:[{…,openRate,clickRate,
+// hasEvents}], automations:[…], counts:{campaigns,automations}, budget, tracking,
+// trackingSince }. Any failure → a soft `unavailable` flag; the Overview then hides the
+// analytics section rather than showing broken charts.
+export async function getEmailAnalytics() {
+  const empty = { weeklySends: [], campaigns: [], automations: [], counts: { campaigns: 0, automations: 0 }, budget: { dailyBudget: 80, sentToday: 0 }, tracking: false, trackingSince: null, unavailable: true };
+  try {
+    const res = await apiFetch(EMAIL_ANALYTICS_URL);
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data) return empty;
+    const b = data.budget || {};
+    return {
+      weeklySends: Array.isArray(data.weeklySends) ? data.weeklySends : [],
+      campaigns: Array.isArray(data.campaigns) ? data.campaigns : [],
+      automations: Array.isArray(data.automations) ? data.automations : [],
+      counts: { campaigns: Number(data.counts?.campaigns) || 0, automations: Number(data.counts?.automations) || 0 },
+      budget: { dailyBudget: Number(b.dailyBudget) || 80, sentToday: Number(b.sentToday) || 0 },
+      tracking: !!data.tracking,
+      trackingSince: data.trackingSince || null,
+      setupNeeded: !!data.setupNeeded,
+      unavailable: false,
+    };
+  } catch {
+    return empty;
+  }
+}
 
 // GET campaigns → { campaigns:[...], setupNeeded:bool, budget:{ dailyBudget, sentToday } }.
 // `budget` drives the Overview "Today's sends" line and the composer's drip estimate.
