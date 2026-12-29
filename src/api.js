@@ -175,14 +175,20 @@ const EMAIL_SUPPRESSION_URL = "/api/brandon-store?resource=email-suppression";
 const EMAIL_SEND_URL = "/api/brandon-store?resource=email-send";
 const EMAIL_SEGMENTS_URL = "/api/brandon-store?resource=email-segments";
 
-// GET campaigns → { campaigns:[...], setupNeeded:bool }. Any failure → empty + a
-// soft `unavailable` flag so the UI can show a notice without breaking.
+// GET campaigns → { campaigns:[...], setupNeeded:bool, budget:{ dailyBudget, sentToday } }.
+// `budget` drives the Overview "Today's sends" line and the composer's drip estimate.
+// Any failure → empty + a soft `unavailable` flag so the UI can show a notice.
 export async function getEmailCampaigns() {
   try {
     const res = await apiFetch(EMAIL_CAMPAIGNS_URL);
     const data = await res.json().catch(() => null);
     if (!res.ok || !data) return { campaigns: [], setupNeeded: false, unavailable: true };
-    return { campaigns: Array.isArray(data.campaigns) ? data.campaigns : [], setupNeeded: !!data.setupNeeded };
+    const b = data.budget || {};
+    return {
+      campaigns: Array.isArray(data.campaigns) ? data.campaigns : [],
+      setupNeeded: !!data.setupNeeded,
+      budget: { dailyBudget: Number(b.dailyBudget) || 80, sentToday: Number(b.sentToday) || 0 },
+    };
   } catch {
     return { campaigns: [], setupNeeded: false, unavailable: true };
   }

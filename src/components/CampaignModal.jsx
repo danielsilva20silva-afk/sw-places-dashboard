@@ -4,6 +4,7 @@ import { GOLD } from "../constants";
 import * as api from "../api";
 import { selectChevron } from "../selectStyle";
 import { newsletterFooter } from "../../api/_adapters/newsletterList";
+import { estimateDripDays } from "../../api/_adapters/emailBudget";
 
 // Website-newsletter language options (All + the four the BSV list uses).
 const LANG_OPTIONS = [["", "All languages"], ["en", "EN"], ["pt", "PT"], ["fr", "FR"], ["de", "DE"]];
@@ -38,7 +39,7 @@ const emptyProp = () => ({ photo: "", title: "", price: "", location: "", link: 
 
 export default function CampaignModal({
   leads, suppressed, initialSegmentKey, segments, customSegments = [],
-  listings = [], autoMatchListings, listingToCampaignProperty,
+  listings = [], autoMatchListings, listingToCampaignProperty, dailyBudget = 80,
   onClose, onSent, recipientsForSegment, renderCampaignEmail,
 }) {
   const [segmentKey, setSegmentKey] = useState(initialSegmentKey || "list:all");
@@ -161,7 +162,13 @@ export default function CampaignModal({
       });
       if (test) {
         setNote({ kind: "ok", text: res.simulated ? `Test prepared (no email key configured — logged on the server).` : `Test sent (${res.sent}).` });
+      } else if (res.queued != null) {
+        // Lead-segment campaigns are queued and drip-fed (not blasted).
+        setNote({ kind: "ok", text: `Queued ${res.queued} — sending ~${res.perDay}/day.` });
+        setConfirm(false);
+        setTimeout(() => onSent?.(res), 900);
       } else {
+        // Newsletter sends go out immediately.
         setNote({ kind: "ok", text: res.simulated ? `Prepared ${res.recipientCount} email(s) — simulated (no email key configured).` : `Sent to ${res.sent} of ${res.recipientCount}.` });
         setConfirm(false);
         setTimeout(() => onSent?.(res), 900);
@@ -337,7 +344,7 @@ export default function CampaignModal({
               <button onClick={() => doSend({ test: true })} disabled={!canSend || busy} style={btn(false, !canSend || busy)}>Send test</button>
             </div>
             <button onClick={() => setConfirm(true)} disabled={sendDisabled} style={btn(true, sendDisabled)}>
-              Send to {recipientCount} recipient{recipientCount === 1 ? "" : "s"}
+              {isNewsletter ? "Send to" : "Queue"} {recipientCount} recipient{recipientCount === 1 ? "" : "s"}
             </button>
           </div>
         </div>
@@ -347,13 +354,19 @@ export default function CampaignModal({
           <div style={overlay} onClick={() => !busy && setConfirm(false)}>
             <div onClick={(e) => e.stopPropagation()} style={{ ...sheet, maxWidth: 400, height: "auto" }}>
               <div style={{ padding: 24 }}>
-                <h3 style={{ fontSize: 16, fontWeight: 700, color: "var(--text, #111)", margin: "0 0 8px" }}>Send this campaign?</h3>
-                <p style={{ fontSize: 13.5, color: muted, lineHeight: 1.6, margin: "0 0 18px" }}>
-                  “{subject.trim() || "(no subject)"}” will be emailed to <strong style={{ color: "var(--text, #111)" }}>{recipientCount}</strong> recipient{recipientCount === 1 ? "" : "s"} in “{audienceName}”. Each email includes an unsubscribe link. This can't be undone.
-                </p>
+                <h3 style={{ fontSize: 16, fontWeight: 700, color: "var(--text, #111)", margin: "0 0 8px" }}>{isNewsletter ? "Send this campaign?" : "Queue this campaign?"}</h3>
+                {isNewsletter ? (
+                  <p style={{ fontSize: 13.5, color: muted, lineHeight: 1.6, margin: "0 0 18px" }}>
+                    “{subject.trim() || "(no subject)"}” will be emailed to <strong style={{ color: "var(--text, #111)" }}>{recipientCount}</strong> recipient{recipientCount === 1 ? "" : "s"} in “{audienceName}”. Each email includes an unsubscribe link. This can't be undone.
+                  </p>
+                ) : (
+                  <p style={{ fontSize: 13.5, color: muted, lineHeight: 1.6, margin: "0 0 18px" }}>
+                    “{subject.trim() || "(no subject)"}” will be queued to <strong style={{ color: "var(--text, #111)" }}>{recipientCount}</strong> recipient{recipientCount === 1 ? "" : "s"} in “{audienceName}” and sent gradually — <strong style={{ color: "var(--text, #111)" }}>about {dailyBudget}/day over ~{estimateDripDays(recipientCount, dailyBudget)} day{estimateDripDays(recipientCount, dailyBudget) === 1 ? "" : "s"}</strong> — to protect deliverability. Each email includes an unsubscribe link.
+                  </p>
+                )}
                 <div style={{ display: "flex", gap: 10, justifyContent: "flex-end" }}>
                   <button onClick={() => setConfirm(false)} disabled={busy} style={btn(false, busy)}>Cancel</button>
-                  <button onClick={() => doSend({ test: false })} disabled={busy} style={btn(true, busy)}>{busy ? "Sending…" : "Send now"}</button>
+                  <button onClick={() => doSend({ test: false })} disabled={busy} style={btn(true, busy)}>{busy ? (isNewsletter ? "Sending…" : "Queuing…") : (isNewsletter ? "Send now" : "Queue campaign")}</button>
                 </div>
               </div>
             </div>

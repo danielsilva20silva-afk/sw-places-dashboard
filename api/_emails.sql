@@ -149,3 +149,42 @@ create table if not exists brandon_automation_sends (
 );
 create index if not exists brandon_automation_sends_lead_idx
   on brandon_automation_sends(lead_id, sent_at desc);
+
+-- ════════════════════════════════════════════════════════════════════════════
+-- Email DRIP — a global daily send budget + a per-campaign send queue (Emails tab).
+-- Lead-segment campaigns no longer blast: "Send" snapshots recipients into
+-- brandon_email_queue and returns immediately; the automations-tick drains the queue
+-- oldest-first within what's left of the day's budget (DAILY_EMAIL_BUDGET, Europe/
+-- Lisbon), AFTER automation sends (which have priority). Budget math is the pure
+-- api/_adapters/emailBudget.js. Both tables degrade gracefully until created.
+-- ════════════════════════════════════════════════════════════════════════════
+
+-- One row per campaign recipient, snapshotted at "Send" time. The engine drains the
+-- oldest `queued` rows first; suppression is re-checked at drain time (skip → 'skipped').
+create table if not exists brandon_email_queue (
+  id          uuid primary key default gen_random_uuid(),
+  campaign_id uuid references brandon_email_campaigns(id) on delete cascade,
+  lead_id     text not null,
+  email       text not null,
+  status      text not null default 'queued',   -- queued | sent | skipped
+  sent_at     timestamptz,
+  created_at  timestamptz not null default now()
+);
+-- Drain oldest-first across all campaigns; and count a campaign's remaining queue.
+create index if not exists brandon_email_queue_drain_idx
+  on brandon_email_queue(status, created_at);
+create index if not exists brandon_email_queue_campaign_idx
+  on brandon_email_queue(campaign_id, status);
+
+-- Daily send ledger — the single source of truth for "how many real emails went out
+-- today" (campaign drip + automation + test + newsletter). Aggregate counts only, keyed
+-- by Europe/Lisbon day; NO recipient identity is stored (the newsletter no-persistence
+-- rule is preserved). "Today's sends" = sum(n) where day = <Lisbon today>.
+create table if not exists brandon_email_sends (
+  id         bigint generated always as identity primary key,
+  day        text not null,                     -- Europe/Lisbon 'YYYY-MM-DD'
+  source     text not null,                     -- campaign | automation | test | newsletter
+  n          integer not null default 1,
+  created_at timestamptz not null default now()
+);
+create index if not exists brandon_email_sends_day_idx on brandon_email_sends(day);
