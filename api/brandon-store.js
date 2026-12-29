@@ -11,6 +11,7 @@ import {
 import { normalizeListings, classifyListing, parseOgImage, extractPublishedSlugs, matchPublishedSlug, SITE_BASE } from "./_adapters/listings.js";
 import { neon } from "@neondatabase/serverless";
 import { renderCampaignEmail } from "./_adapters/emailTemplate.js";
+import { DEFAULT_DAILY_BUDGET, CAMPAIGN_DRAIN_CAP, lisbonDayKey, remainingBudget, campaignBudgetAfterAutomations, newsletterRefusal } from "./_adapters/emailBudget.js";
 import { sanitizeContentPost, buildContentWrite, contentWriteUrl, mapContentWriteResult } from "./_adapters/contentUpdate.js";
 import { buildNoteInsert, buildNoteUpdate, noteEmail } from "./_adapters/contentNotes.js";
 import { fetchNewsletterList, groupByLanguage, newsletterRecipients, newsletterFooter, audienceLabel, normalizeLang, TEST_UNSUBSCRIBE_URL } from "./_adapters/newsletterList.js";
@@ -1232,11 +1233,45 @@ async function handleMetaPull(req, res, supabase) {
 // Everything degrades gracefully until those tables exist (clear error, no crash).
 const LEADS_TABLE = process.env.SUPABASE_LEADS_TABLE || "subscribers";
 const CAMPAIGNS_TABLE = "brandon_email_campaigns";
-const EVENTS_TABLE = "brandon_email_events";
 const SUPPRESSION_TABLE = "brandon_email_suppression";
 const SEGMENTS_TABLE = "brandon_email_segments";
 const CAMPAIGN_COLS = "id, subject, segment_key, segment_name, intro, properties, status, recipient_count, sent_count, created_at, sent_at";
 const SEGMENT_COLS = "id, name, conditions, created_at";
+// Drip: lead-segment campaigns queue into brandon_email_queue and drain through the tick
+// within a global daily budget; brandon_email_sends is the aggregate daily send ledger.
+const QUEUE_TABLE = "brandon_email_queue";
+const SEND_LOG_TABLE = "brandon_email_sends";
+
+// Global daily send budget (all real sends, Europe/Lisbon). Env override, else the default.
+function dailyEmailBudget() {
+  const v = Math.floor(Number(process.env.DAILY_EMAIL_BUDGET));
+  return Number.isFinite(v) && v >= 0 ? v : DEFAULT_DAILY_BUDGET;
+}
+// How many real emails the dashboard has already sent today (Europe/Lisbon), summed from
+// the aggregate ledger. Missing table / any error → 0 (never blocks a send on a read).
+async function sentToday(supabase, now) {
+  try {
+    const day = lisbonDayKey(now);
+    if (!day) return 0;
+    const { data, error } = await supabase.from(SEND_LOG_TABLE).select("n").eq("day", day);
+    if (error) { if (isMissingTable(error)) return 0; throw new Error(error.message); }
+    return (data || []).reduce((a, r) => a + (Number(r.n) || 0), 0);
+  } catch (e) {
+    console.error("[emails] sentToday:", e?.message);
+    return 0;
+  }
+}
+// Append an aggregate row to today's ledger (no recipient identity). Best-effort.
+async function logSends(supabase, source, count, now) {
+  const n = Math.max(0, Math.floor(Number(count) || 0));
+  if (n <= 0) return;
+  try {
+    const r = await supabase.from(SEND_LOG_TABLE).insert({ day: lisbonDayKey(now), source: s(source).slice(0, 24) || "other", n });
+    if (r.error && !isMissingTable(r.error)) console.error("[emails] logSends:", r.error.message);
+  } catch (e) {
+    console.error("[emails] logSends:", e?.message);
+  }
+}
 
 // A Postgres "relation does not exist" (42P01) means the setup SQL hasn't been run.
 function isMissingTable(error) {
@@ -1366,10 +1401,12 @@ async function handleEmailCampaigns(req, res, supabase) {
   if (req.method === "GET") {
     const { data, error } = await supabase.from(CAMPAIGNS_TABLE).select(CAMPAIGN_COLS).order("created_at", { ascending: false }).limit(100);
     if (error) {
-      if (isMissingTable(error)) return res.status(200).json({ campaigns: [], setupNeeded: true });
+      if (isMissingTable(error)) return res.status(200).json({ campaigns: [], setupNeeded: true, budget: { dailyBudget: dailyEmailBudget(), sentToday: 0 } });
       throw new Error(error.message);
     }
-    return res.status(200).json({ campaigns: data || [], setupNeeded: false });
+    // Daily-budget snapshot for the Overview "Today's sends: X of 80" line + the composer.
+    const budget = { dailyBudget: dailyEmailBudget(), sentToday: await sentToday(supabase, Date.now()) };
+    return res.status(200).json({ campaigns: data || [], setupNeeded: false, budget });
   }
   res.setHeader("Allow", "GET");
   return res.status(405).json({ error: "Method not allowed" });
@@ -1451,7 +1488,6 @@ async function handleEmailSend(req, res, supabase) {
   // newsletter subscribers → the upstream `cancelar` link verbatim; any test → a safe
   // link that can't cancel a real subscriber.
   let recipients; // [{ id, email, unsubscribeUrl }]
-  let allLeads = null; // kept for the post-send timeline notes (avoids a re-fetch)
   if (isTest) {
     const testEmail = s(b.testEmail).trim() || s(process.env.NOTIFY_TEST_EMAIL).trim();
     if (!testEmail) return res.status(400).json({ error: "No test address. Set NOTIFY_TEST_EMAIL or enter an email." });
@@ -1464,16 +1500,47 @@ async function handleEmailSend(req, res, supabase) {
     if (!result.ok) return res.status(503).json({ error: "Subscriber list unavailable — nothing was sent" });
     recipients = newsletterRecipients(result.subscribers, { lang }).map((r) => ({ id: "newsletter", email: r.email, unsubscribeUrl: r.unsubscribeUrl, lingua: r.lingua }));
     if (recipients.length === 0) return res.status(400).json({ error: "No newsletter subscribers for this selection." });
+    // Newsletter sends go out immediately (never queued — no subscriber persistence), so
+    // they must fit in what's left of today's budget. Refuse upfront otherwise.
+    const remaining = remainingBudget(dailyEmailBudget(), await sentToday(supabase, Date.now()));
+    const ref = newsletterRefusal({ recipientCount: recipients.length, remaining });
+    if (!ref.ok) return res.status(400).json({ error: ref.message, budgetBlocked: true });
   } else {
+    // Lead-segment campaign → DRIP. Snapshot the recipient set into the queue and return
+    // immediately; the automations-tick drains it oldest-first within the daily budget.
+    // Nothing is sent now (so this never trips the Resend daily cap or spam reputation).
     const [leads, suppRes] = await Promise.all([
       fetchCompositeLeads(),
       supabase.from(SUPPRESSION_TABLE).select("lead_id"),
     ]);
     if (suppRes.error && !isMissingTable(suppRes.error)) throw new Error(suppRes.error.message);
-    allLeads = leads;
     const suppressed = new Set((suppRes.data || []).map((r) => String(r.lead_id)));
-    recipients = recipientsForSegment(leads, suppressed, segmentKey, customSegs).map((l) => ({ id: l.id, email: l.email, unsubscribeUrl: unsubUrl(origin, l.id) }));
-    if (recipients.length === 0) return res.status(400).json({ error: "This segment has no emailable recipients." });
+    const segRecipients = recipientsForSegment(leads, suppressed, segmentKey, customSegs);
+    if (segRecipients.length === 0) return res.status(400).json({ error: "This segment has no emailable recipients." });
+
+    const dailyBudget = dailyEmailBudget();
+    // Create the campaign (status 'sending') then snapshot the queue rows.
+    const ins = await supabase.from(CAMPAIGNS_TABLE).insert({
+      subject, segment_key: segmentKey, segment_name: findSegment(segmentKey, customSegs)?.name || segmentKey,
+      intro, properties, status: "sending", recipient_count: segRecipients.length, sent_count: 0,
+    }).select("id").single();
+    if (ins.error) {
+      if (isMissingTable(ins.error)) return res.status(503).json({ error: "Email tables aren't set up yet. Run the setup SQL (see the Emails setup guide), then try again.", setupNeeded: true });
+      throw new Error(ins.error.message);
+    }
+    const campaignId = ins.data?.id || null;
+    const rows = segRecipients.map((l) => ({ campaign_id: campaignId, lead_id: String(l.id), email: l.email, status: "queued" }));
+    for (let i = 0; i < rows.length; i += 500) {
+      const qins = await supabase.from(QUEUE_TABLE).insert(rows.slice(i, i + 500));
+      if (qins.error) {
+        if (isMissingTable(qins.error)) return res.status(503).json({ error: "The email queue table isn't set up yet. Run the setup SQL (api/_emails.sql), then try again.", setupNeeded: true });
+        throw new Error(qins.error.message);
+      }
+    }
+    return res.status(200).json({
+      ok: true, queued: segRecipients.length, perDay: dailyBudget, campaignId,
+      message: `Queued ${segRecipients.length} — sending ~${dailyBudget}/day`,
+    });
   }
 
   // Build + send in chunks of 100 via the Resend batch endpoint.
@@ -1521,47 +1588,29 @@ async function handleEmailSend(req, res, supabase) {
   }
 
   const simulated = !apiKey;
+  // Both remaining paths (test, newsletter) send immediately and count toward today's
+  // budget — record the aggregate (no recipient identity) in the daily ledger.
+  if (sent.length) await logSends(supabase, isTest ? "test" : "newsletter", sent.length, Date.now());
+
   if (isTest) {
     return res.status(200).json({ ok: true, test: true, simulated, sent: sent.length, failed: failed.length });
   }
 
-  // Record the campaign (aggregate counts + the audience it targeted). For newsletter
-  // sends we DELIBERATELY store only the summary — never the per-subscriber events (that
-  // would persist subscriber emails, which rule 3 forbids) and never a lead note (these
-  // recipients aren't leads). Segment sends keep their per-lead events + timeline notes.
-  const recordedKey = isNewsletter ? `newsletter:${lang || "all"}` : segmentKey;
-  const recordedName = isNewsletter ? audienceLabel(lang) : (findSegment(segmentKey, customSegs)?.name || segmentKey);
+  // Newsletter only reaches here (lead-segment campaigns are queued above and returned).
+  // Record ONLY the summary — never the per-subscriber events (that would persist
+  // subscriber emails, which the no-persistence rule forbids) and never a lead note
+  // (these recipients aren't leads).
   let campaignId = null;
   try {
     const { data: camp, error: campErr } = await supabase.from(CAMPAIGNS_TABLE).insert({
-      subject, segment_key: recordedKey, segment_name: recordedName, intro, properties,
+      subject, segment_key: `newsletter:${lang || "all"}`, segment_name: audienceLabel(lang), intro, properties,
       status: "sent", recipient_count: recipients.length, sent_count: sent.length,
       sent_at: new Date().toISOString(),
     }).select("id").single();
     if (campErr) throw new Error(campErr.message);
     campaignId = camp?.id || null;
-
-    if (!isNewsletter && campaignId) {
-      const events = [
-        ...sent.map((r) => ({ campaign_id: campaignId, lead_id: String(r.id), email: r.email, status: "sent" })),
-        ...failed.map((r) => ({ campaign_id: campaignId, lead_id: String(r.id), email: r.email, status: "failed" })),
-      ];
-      if (events.length) await supabase.from(EVENTS_TABLE).insert(events);
-    }
   } catch (e) {
     console.error("[emails] record campaign:", e?.message);
-  }
-
-  // Timeline note on each successfully-emailed Supabase lead (best-effort). Segment sends
-  // only — newsletter subscribers have no lead row. Run the read-modify-writes CONCURRENTLY
-  // (each targets a distinct lead row) so a large send doesn't serialise into a timeout.
-  if (!isNewsletter && (campaignId || simulated)) {
-    const leads = allLeads || await fetchCompositeLeads().catch(() => []);
-    const byId = new Map(leads.map((l) => [String(l.id), l]));
-    await Promise.all(sent.map((r) => {
-      const lead = byId.get(String(r.id));
-      return lead ? appendLeadNote(supabase, lead, `Newsletter sent: ${subject}`) : null;
-    }));
   }
 
   return res.status(200).json({ ok: true, simulated, sent: sent.length, failed: failed.length, recipientCount: recipients.length, campaignId });
@@ -1795,17 +1844,98 @@ async function applyAutomationAction(supabase, lead, node) {
   }
 }
 
+// ── campaign drip send + queue drain ──
+// Send ONE queued campaign email through the same pipeline as a blast (Resend, Brandon
+// sender, per-recipient HMAC unsubscribe footer + List-Unsubscribe). The queue row is
+// the per-recipient record, so nothing extra is persisted here. Simulates (logs) with no
+// RESEND_API_KEY so the drip is testable locally.
+async function sendOneCampaignEmail({ leadId, email, subject, intro, properties, origin }) {
+  try {
+    const from = process.env.NEWSLETTER_FROM || process.env.NOTIFY_FROM_EMAIL || "Brandon van Riet <onboarding@resend.dev>";
+    const apiKey = process.env.RESEND_API_KEY;
+    const unsubscribeUrl = unsubUrl(origin, leadId);
+    const { html, text } = renderCampaignEmail({ subject, intro, properties: Array.isArray(properties) ? properties : [], unsubscribeUrl });
+    if (apiKey) {
+      const resp = await fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ from, to: [email], subject, html, text, headers: { "List-Unsubscribe": `<${unsubscribeUrl}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" } }),
+      });
+      if (!resp.ok) { console.error(`[emails] drip Resend HTTP ${resp.status}: ${await resp.text().catch(() => "")}`); return { ok: false }; }
+    } else {
+      console.log(`[emails] SIMULATED drip send (no RESEND_API_KEY): to ${email}, subject "${subject}"`);
+    }
+    return { ok: true, simulated: !apiKey };
+  } catch (e) {
+    console.error("[emails] sendOneCampaignEmail:", e?.message);
+    return { ok: false };
+  }
+}
+
+// Drain up to `budget` queued campaign emails, oldest-first across all campaigns.
+// Re-checks suppression at drain time (suppressed-since-queueing → status 'skipped').
+// Updates each touched campaign's sent_count and marks it 'complete' once its queue is
+// empty. Bounded by `budget`; leftover rows are picked up on the next tick.
+async function drainCampaignQueue(supabase, { budget, suppressed, origin, now }) {
+  const out = { sent: 0, skipped: 0 };
+  if (!(budget > 0)) return out;
+  const nowIso = new Date(now).toISOString();
+
+  const q = await supabase.from(QUEUE_TABLE).select("id, campaign_id, lead_id, email")
+    .eq("status", "queued").order("created_at", { ascending: true }).limit(budget);
+  if (q.error) { if (isMissingTable(q.error)) return out; throw new Error(q.error.message); }
+  const rows = q.data || [];
+  if (!rows.length) return out;
+
+  // Load the referenced campaigns once (subject/intro/properties to render + current counts).
+  const campIds = [...new Set(rows.map((r) => r.campaign_id).filter(Boolean))];
+  const campRes = await supabase.from(CAMPAIGNS_TABLE).select("id, subject, intro, properties, sent_count").in("id", campIds);
+  const campById = new Map((campRes.data || []).map((c) => [String(c.id), c]));
+  const sentByCampaign = new Map();
+
+  for (const row of rows) {
+    const camp = campById.get(String(row.campaign_id));
+    // Skip (don't send) if the campaign is gone, the lead was suppressed since queueing,
+    // or the snapshot has no address — mark the row 'skipped' so it leaves the queue.
+    if (!camp || suppressed.has(String(row.lead_id)) || !s(row.email).trim()) {
+      await supabase.from(QUEUE_TABLE).update({ status: "skipped", sent_at: nowIso }).eq("id", row.id);
+      out.skipped++;
+      continue;
+    }
+    const sr = await sendOneCampaignEmail({ leadId: row.lead_id, email: row.email, subject: camp.subject, intro: camp.intro, properties: camp.properties, origin });
+    if (sr.ok) {
+      await supabase.from(QUEUE_TABLE).update({ status: "sent", sent_at: nowIso }).eq("id", row.id);
+      out.sent++;
+      sentByCampaign.set(String(row.campaign_id), (sentByCampaign.get(String(row.campaign_id)) || 0) + 1);
+    }
+    // A failed send leaves the row 'queued' → retried next tick.
+  }
+
+  // Update campaign counters and mark complete when a campaign's queue is empty.
+  for (const cid of campIds) {
+    const camp = campById.get(String(cid));
+    const add = sentByCampaign.get(String(cid)) || 0;
+    const rem = await supabase.from(QUEUE_TABLE).select("id", { count: "exact", head: true }).eq("campaign_id", cid).eq("status", "queued");
+    const remaining = rem.count || 0;
+    const patch = { sent_count: (Number(camp?.sent_count) || 0) + add };
+    if (remaining === 0) { patch.status = "complete"; patch.sent_at = nowIso; }
+    await supabase.from(CAMPAIGNS_TABLE).update(patch).eq("id", cid);
+  }
+  return out;
+}
+
 // ── the engine tick (external scheduler, x-tick-secret) ──
 // Idempotent + bounded: enrol new trigger matches, advance due enrollments, send (or
-// queue for approval) due emails up to a global per-run cap. Repeated/overlapping
-// calls are safe — leftover work is simply picked up next run.
+// queue for approval) due automation emails, THEN drip-drain the campaign queue — all
+// within a global daily budget (automations have priority). Repeated/overlapping calls
+// are safe — leftover work is simply picked up next run.
 async function handleAutomationsTick(req, res, supabase) {
   if (!isTickAuthorized(req, process.env.AUTOMATIONS_TICK_SECRET)) {
     return res.status(401).json({ error: "Not authorized." });
   }
   if (req.method !== "POST") { res.setHeader("Allow", "POST"); return res.status(405).json({ error: "Method not allowed" }); }
 
-  const summary = { automations: 0, enrolled: 0, advanced: 0, sent: 0, queued: 0, errors: [] };
+  const summary = { automations: 0, enrolled: 0, advanced: 0, sent: 0, queued: 0, drained: 0, skipped: 0, errors: [] };
   const now = Date.now();
   const nowIso = new Date(now).toISOString();
 
@@ -1816,28 +1946,37 @@ async function handleAutomationsTick(req, res, supabase) {
     throw new Error(autoRes.error.message);
   }
   const automations = autoRes.data || [];
-  if (!automations.length) return res.status(200).json({ ok: true, ...summary });
 
-  // The shared world, loaded once: leads, suppression, custom segments, and each
-  // lead's most recent automation send (last 7 days) for the global rail.
-  const [leads, suppRes, customSegs, recentSends] = await Promise.all([
-    fetchCompositeLeads(),
-    supabase.from(SUPPRESSION_TABLE).select("lead_id"),
-    loadCustomSegments(supabase).catch(() => []),
-    supabase.from(AUTOMATION_SENDS_TABLE).select("lead_id, sent_at").gte("sent_at", new Date(now - 7 * 86400000).toISOString()),
-  ]);
-  const suppressed = new Set((suppRes.data || []).map((r) => String(r.lead_id)));
-  const byId = new Map((leads || []).map((l) => [String(l.id), l]));
-  const lastEmailAt = new Map(); // lead_id → ms of most recent automation send in the window
-  for (const r of recentSends.data || []) {
-    const t = Date.parse(r.sent_at);
-    if (Number.isFinite(t)) { const k = String(r.lead_id); if (!lastEmailAt.has(k) || t > lastEmailAt.get(k)) lastEmailAt.set(k, t); }
-  }
+  // Global daily budget — how many real sends are still allowed today (Europe/Lisbon).
+  // Automations draw from it first; the campaign-drip queue gets what's left (below).
+  const dailyBudget = dailyEmailBudget();
+  const remainingDaily = remainingBudget(dailyBudget, await sentToday(supabase, now));
   const origin = reqOrigin(req) || dashboardOrigin();
 
-  let budget = DEFAULT_SEND_CAP;
+  // Suppression is needed by both the automation loop and the queue drain — load once.
+  const suppRes = await supabase.from(SUPPRESSION_TABLE).select("lead_id");
+  const suppressed = new Set((suppRes.data || []).map((r) => String(r.lead_id)));
 
-  for (const automation of automations) {
+  // Automation per-run budget, itself capped by the remaining daily budget.
+  let budget = Math.min(DEFAULT_SEND_CAP, remainingDaily);
+
+  // ── automations (only when any are active; the drip drain still runs below either way) ──
+  if (automations.length) {
+   // The automation world: leads, custom segments, and each lead's most recent automation
+   // send (last 7 days) for the global one-per-7-days rail.
+   const [leads, customSegs, recentSends] = await Promise.all([
+     fetchCompositeLeads(),
+     loadCustomSegments(supabase).catch(() => []),
+     supabase.from(AUTOMATION_SENDS_TABLE).select("lead_id, sent_at").gte("sent_at", new Date(now - 7 * 86400000).toISOString()),
+   ]);
+   const byId = new Map((leads || []).map((l) => [String(l.id), l]));
+   const lastEmailAt = new Map(); // lead_id → ms of most recent automation send in the window
+   for (const r of recentSends.data || []) {
+     const t = Date.parse(r.sent_at);
+     if (Number.isFinite(t)) { const k = String(r.lead_id); if (!lastEmailAt.has(k) || t > lastEmailAt.get(k)) lastEmailAt.set(k, t); }
+   }
+
+   for (const automation of automations) {
     summary.automations++;
     try {
       // Every enrollment of this automation (for the active set, ever-enrolled set, and
@@ -1920,9 +2059,27 @@ async function handleAutomationsTick(req, res, supabase) {
     } catch (e) {
       summary.errors.push(`${automation.id}: ${s(e?.message) || "error"}`);
     }
+   }
   }
 
-  console.log(`automations-tick: ${summary.automations} active, ${summary.enrolled} enrolled, ${summary.advanced} advanced, ${summary.sent} sent, ${summary.queued} queued${summary.errors.length ? `, ${summary.errors.length} error(s)` : ""}`);
+  // Log automation sends made this run into the daily ledger (the budget source of truth).
+  if (summary.sent > 0) await logSends(supabase, "automation", summary.sent, now);
+
+  // ── campaign drip — drain the queue with whatever daily budget is left (automations
+  // already took priority above). Runs even when no automations are active. ──
+  try {
+    const campaignBudget = campaignBudgetAfterAutomations({ remaining: remainingDaily, automationSent: summary.sent, perRunCap: CAMPAIGN_DRAIN_CAP });
+    if (campaignBudget > 0) {
+      const drain = await drainCampaignQueue(supabase, { budget: campaignBudget, suppressed, origin, now });
+      summary.drained = drain.sent;
+      summary.skipped = drain.skipped;
+      if (drain.sent > 0) await logSends(supabase, "campaign", drain.sent, now);
+    }
+  } catch (e) {
+    summary.errors.push(`drip: ${s(e?.message) || "error"}`);
+  }
+
+  console.log(`automations-tick: ${summary.automations} active, ${summary.enrolled} enrolled, ${summary.advanced} advanced, ${summary.sent} automation-sent, ${summary.queued} queued, ${summary.drained} drip-sent, ${summary.skipped} skipped${summary.errors.length ? `, ${summary.errors.length} error(s)` : ""}`);
   return res.status(200).json({ ok: true, ...summary });
 }
 

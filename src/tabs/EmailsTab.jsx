@@ -74,11 +74,24 @@ function SegmentCard({ seg, onUse, onEdit, onDelete }) {
 function StatusBadge({ status }) {
   const map = {
     sent: { bg: "var(--accent-tint, #F3EEE2)", fg: "var(--accent, #8A6D2F)", label: "Sent" },
+    complete: { bg: "var(--accent-tint, #F3EEE2)", fg: "var(--accent, #8A6D2F)", label: "Complete" },
+    sending: { bg: "#E0F2FE", fg: "#075985", label: "Sending" },
     test: { bg: "#FEF3C7", fg: "#92400E", label: "Test sent" },
     draft: { bg: "var(--surface-inset, #F0F0F0)", fg: muted, label: "Draft" },
   };
   const c = map[status] || map.draft;
   return <span style={{ fontSize: 11, fontWeight: 600, color: c.fg, background: c.bg, borderRadius: 20, padding: "2px 10px" }}>{c.label}</span>;
+}
+
+// Right-hand count for a campaign row. A queued/sending campaign shows live drip
+// progress ("Sent 160 of 220 · ~80/day"); anything else shows the final tally.
+function CampaignProgress({ c, dailyBudget }) {
+  const sent = c.sent_count ?? 0;
+  const total = c.recipient_count ?? 0;
+  const text = c.status === "sending"
+    ? `Sent ${sent} of ${total} · ~${dailyBudget}/day`
+    : `${sent}/${total} sent`;
+  return <div style={{ fontSize: 12, color: muted, whiteSpace: "nowrap" }}>{text}</div>;
 }
 
 export default function EmailsTab({ leads = [], suppressedIds }) {
@@ -89,6 +102,7 @@ export default function EmailsTab({ leads = [], suppressedIds }) {
   const [customRows, setCustomRows] = useState([]); // user-defined segments from the DB
   const [listings, setListings] = useState([]); // live BSV listings for the composer
   const [newsletterTotal, setNewsletterTotal] = useState(null); // { total, unavailable } — live, never stored
+  const [budget, setBudget] = useState({ dailyBudget: 80, sentToday: 0 }); // global daily send budget
   const [setupNeeded, setSetupNeeded] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -104,6 +118,7 @@ export default function EmailsTab({ leads = [], suppressedIds }) {
     setLoading(true);
     const [camp, supp, segs, props, news] = await Promise.all([api.getEmailCampaigns(), api.getEmailSuppressionRows(), api.getEmailSegments(), api.getProperties(), api.getNewsletterAudience()]);
     setCampaigns(camp.campaigns || []);
+    if (camp.budget) setBudget(camp.budget);
     setSetupNeeded(!!camp.setupNeeded);
     setUnavailable(!!camp.unavailable);
     const rows = Array.isArray(supp) ? supp : [];
@@ -260,6 +275,13 @@ export default function EmailsTab({ leads = [], suppressedIds }) {
             </OvStat>
           </div>
 
+          {/* Daily send budget — campaigns drip-feed through this; automations + test sends count too. */}
+          <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: -16, fontSize: 12.5, color: muted }}>
+            <span style={{ width: 7, height: 7, borderRadius: "50%", background: budget.sentToday >= budget.dailyBudget ? "var(--danger, #B91C1C)" : "#16A34A" }} />
+            Today's sends: <strong style={{ color: "var(--text, #111)", fontWeight: 650 }}>{budget.sentToday}</strong> of {budget.dailyBudget}
+            <span style={{ color: faint }}>· campaigns send ~{budget.dailyBudget}/day to protect deliverability</span>
+          </div>
+
           {/* Start a campaign — curated starting points */}
           <div>
             <p style={sectionLabel}>Start a campaign</p>
@@ -296,7 +318,7 @@ export default function EmailsTab({ leads = [], suppressedIds }) {
                       <div style={{ fontSize: 14, fontWeight: 600, color: "var(--text, #111)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{c.subject || "(no subject)"}</div>
                       <div style={{ fontSize: 12, color: muted, marginTop: 2 }}>{c.segment_name || c.segment_key} · {fmtDate(c.sent_at || c.created_at)}</div>
                     </div>
-                    <div style={{ fontSize: 12, color: muted, whiteSpace: "nowrap" }}>{c.sent_count ?? 0}/{c.recipient_count ?? 0} sent</div>
+                    <CampaignProgress c={c} dailyBudget={budget.dailyBudget} />
                     <StatusBadge status={c.status} />
                   </div>
                 ))}
@@ -361,7 +383,7 @@ export default function EmailsTab({ leads = [], suppressedIds }) {
                     <div style={{ fontSize: 14, fontWeight: 600, color: "var(--text, #111)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{c.subject || "(no subject)"}</div>
                     <div style={{ fontSize: 12, color: muted, marginTop: 2 }}>{c.segment_name || c.segment_key} · {fmtDate(c.sent_at || c.created_at)}</div>
                   </div>
-                  <div style={{ fontSize: 12, color: muted, whiteSpace: "nowrap" }}>{c.sent_count ?? 0}/{c.recipient_count ?? 0} sent</div>
+                  <CampaignProgress c={c} dailyBudget={budget.dailyBudget} />
                   <StatusBadge status={c.status} />
                 </div>
               ))}
@@ -388,6 +410,7 @@ export default function EmailsTab({ leads = [], suppressedIds }) {
           initialSegmentKey={modal.segmentKey}
           segments={allSegments}
           customSegments={customSegObjs}
+          dailyBudget={budget.dailyBudget}
           listings={listings}
           autoMatchListings={autoMatchListings}
           listingToCampaignProperty={listingToCampaignProperty}
