@@ -3,6 +3,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { waitUntil } from "@vercel/functions";
 import { ANA_PROMPT } from "./_ana-prompt.js";
 import { notifyOnNewContact, leadFromSheetRow } from "./_notify.js";
+import { mirrorLeadToGHL } from "./_ghl.js";
 import * as mc from "./_manychat.js";
 import { requireManychat } from "./_adapters/manychatAuth.js";
 
@@ -217,6 +218,7 @@ export async function upsertLead(sheets, spreadsheetId, leadId, data, source, fa
     });
     // Notify (best-effort, fire-and-forget) — a new lead with a contact.
     try { waitUntil(notifyOnNewContact(null, leadFromSheetRow(row))); } catch (e) { console.error("[notify] hook failed:", e?.message); }
+    mirrorLeadToGHL({ ...leadFromSheetRow(row), username: String(fallbackUsername || "").trim() }); // espelho GHL
     return "created";
   }
 
@@ -245,6 +247,7 @@ export async function upsertLead(sheets, spreadsheetId, leadId, data, source, fa
   // Notify (best-effort, fire-and-forget) — only when this update adds the FIRST
   // contact (ex had none, merged has one); becameContactable dedups the rest.
   try { waitUntil(notifyOnNewContact(leadFromSheetRow(ex), leadFromSheetRow(merged))); } catch (e) { console.error("[notify] hook failed:", e?.message); }
+  mirrorLeadToGHL({ ...leadFromSheetRow(merged), username: merged[11] || "" }); // espelho GHL
   return "updated";
 }
 

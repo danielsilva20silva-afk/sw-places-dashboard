@@ -2,6 +2,7 @@ import adapter from "./_adapters/index.js";
 import { allowRequest } from "./_session.js";
 import { CLIENT } from "./_config.js";
 import { notifyOnNewContact } from "./_notify.js";
+import { mirrorLeadToGHL } from "./_ghl.js";
 import { waitUntil } from "@vercel/functions";
 
 // SW Places' landing pages (guia-jovem, t2-portimao-landing) send their form here from their
@@ -42,13 +43,16 @@ export async function handleLeads(req, res, adapter) {
       const created = await adapter.addLead(ctx, b);
       // Fresh manual creation (before=null): notify only if it already has a contact.
       waitUntil(notifyOnNewContact(null, created));
+      mirrorLeadToGHL(created); // espelho GHL (no-op sem GHL_API_KEY)
       return res.status(201).json(form ? { ok: true } : created);
     }
 
     if (req.method === "PATCH") {
       const b = req.body ?? {};
       if (!b.id) return res.status(400).json({ error: "Campo 'id' em falta." });
-      return res.status(200).json(await adapter.updateLead(ctx, b.id, b));
+      const updated = await adapter.updateLead(ctx, b.id, b);
+      mirrorLeadToGHL(updated); // espelho GHL (no-op sem GHL_API_KEY)
+      return res.status(200).json(updated);
     }
 
     if (req.method === "DELETE") {
